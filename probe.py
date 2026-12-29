@@ -1,38 +1,14 @@
-import json, urllib.request, urllib.parse, re
-def get(u, **q):
-    q["f"] = "json"
-    r = urllib.request.Request(u + "?" + urllib.parse.urlencode(q), headers={"User-Agent": "routes-probe"})
-    return json.load(urllib.request.urlopen(r, timeout=40))
-items = {}
-for term in ["כתובות", "מספרי בתים", "כתובת", "addresses israel", "address points israel", "Adresses", "Ktovot"]:
-    for start in (1, 101):
-        try:
-            res = get("https://www.arcgis.com/sharing/rest/search", q=f'{term} AND (type:"Feature Service" OR type:"Map Service")', num=100, start=start, bbox="34.2,29.4,35.95,33.4")
-            for i in res.get("results", []): items[i["id"]] = i
-        except Exception as e: print("ERR", term, e)
-print("ITEMS", len(items))
-urls = {i["url"]: i for i in items.values() if i.get("url")}
-urls["https://gisn.tel-aviv.gov.il/arcgis/rest/services/IView2/MapServer"] = {"title": "tlv", "owner": "tlv"}
-done = 0
-for url, item in urls.items():
+import json, urllib.request, urllib.parse
+def api(a, **q):
+    r = urllib.request.Request(f"https://data.gov.il/api/3/action/{a}?" + urllib.parse.urlencode(q), headers={"User-Agent": "datagov-external-client"})
+    return json.load(urllib.request.urlopen(r, timeout=90))["result"]
+seen = {}
+for q in [dict(q=t) for t in ["מפה","מפות","שכבה","שכבות","GIS","מבנים","בנטל","מיפוי","כתובות"]] + [dict(fq=f"res_format:{f}") for f in ["SHP","GeoJSON","GEOJSON","KML","KMZ","GDB","ZIP"]]:
     try:
-        svc = get(url)
-        layers = svc.get("layers") or [{"id": int(url.rsplit("/",1)[1])}]
-        for l in layers[:600]:
-            name = l.get("name", "")
-            if len(layers) > 1 and not re.search(r"כתוב|address|adress|ktov|בתים|house", name + item["title"], re.I): continue
-            lu = url if re.search(r"/\d+$", url) else f"{url}/{l['id']}"
-            d = get(lu)
-            if d.get("geometryType") not in ("esriGeometryPoint",): continue
-            fields = [f["name"] for f in d.get("fields") or []]
-            if not re.search(r"house|bayit|בית|num|street|rechov|רחוב|addr|כתוב|ms_", " ".join(fields), re.I): continue
-            n = get(lu + "/query", where="1=1", returnCountOnly="true").get("count")
-            if not n or n < 300: continue
-            sample = get(lu + "/query", where="1=1", outFields="*", resultRecordCount=2, outSR=4326).get("features", [])
-            pt = sample[0].get("geometry", {}) if sample else {}
-            if not (34 < pt.get("x", 0) < 36 and 29 < pt.get("y", 0) < 34): continue
-            lic = re.sub("<[^>]+>", " ", (item.get("licenseInfo") or "") + " | " + (item.get("accessInformation") or ""))[:160]
-            print("LAYER", json.dumps({"title": item["title"], "owner": item.get("owner"), "url": lu, "name": d.get("name"), "count": n, "sample": sample[0]["attributes"], "license": lic}, ensure_ascii=False)[:900])
-    except Exception as e:
-        done += 1
-print("FAILED", done)
+        for p in api("package_search", rows=300, **q)["results"]: seen[p["name"]] = p
+    except Exception as e: print("ERR", q, e)
+print("FOUND", len(seen))
+for n, p in sorted(seen.items()):
+    fm = sorted({r.get("format","") for r in p.get("resources", [])})
+    if any(f.upper() in ("SHP","GEOJSON","KML","KMZ","GDB","GPKG","ZIP","WMS","WFS") for f in fm):
+        print("MAP", n, "|", p.get("title"), "|", (p.get("organization") or {}).get("title"), "|", ",".join(fm))
