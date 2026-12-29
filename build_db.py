@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds the nationwide address DB and coverage report.
 Usage: build_db.py israel.osm.pbf OUTDIR   |   build_db.py --fixture raw.json OUTDIR"""
-import sys, os, re, json, gzip, math, time, html, urllib.request, urllib.parse, collections
+import sys, os, re, csv, json, gzip, math, time, html, urllib.request, urllib.parse, collections
 
 STREETS_RESOURCE = os.environ.get("STREETS_RESOURCE", "9ad3862c-8391-4b2f-84a4-2d4c68625f4b")
 
@@ -82,6 +82,51 @@ def read_gov():
             if street and num and 29 < lat < 34 and 34 < lon < 36: out.append([city, street, num, lat, lon])
     return out
 
+def itm_to_wgs84(x, y):
+    """Israeli TM grid (EPSG:2039) to WGS84 lat, lon."""
+    a, f = 6378137.0, 1/298.257222101
+    e2 = f*(2-f); ep2 = e2/(1-e2); k0 = 1.0000067
+    lat0, lon0 = math.radians(31.73439361111111), math.radians(35.20451694444445)
+    def arc(p):
+        return a*((1-e2/4-3*e2**2/64-5*e2**3/256)*p - (3*e2/8+3*e2**2/32+45*e2**3/1024)*math.sin(2*p)
+                  + (15*e2**2/256+45*e2**3/1024)*math.sin(4*p) - (35*e2**3/3072)*math.sin(6*p))
+    mu = (arc(lat0) + (y-626907.39)/k0) / (a*(1-e2/4-3*e2**2/64-5*e2**3/256))
+    e1 = (1-math.sqrt(1-e2))/(1+math.sqrt(1-e2))
+    p1 = mu + (3*e1/2-27*e1**3/32)*math.sin(2*mu) + (21*e1**2/16-55*e1**4/32)*math.sin(4*mu) + (151*e1**3/96)*math.sin(6*mu)
+    c, t = ep2*math.cos(p1)**2, math.tan(p1)**2
+    n = a/math.sqrt(1-e2*math.sin(p1)**2); r = a*(1-e2)/(1-e2*math.sin(p1)**2)**1.5
+    d = (x-219529.584)/(n*k0)
+    lat = p1 - (n*math.tan(p1)/r)*(d**2/2 - (5+3*t+10*c-4*c**2-9*ep2)*d**4/24 + (61+90*t+298*c+45*t**2-252*ep2-3*c**2)*d**6/720)
+    lon = lon0 + (d - (1+2*t+c)*d**3/6 + (5-2*c+28*t-3*c**2+8*ep2+24*t**2)*d**5/120)/math.cos(p1)
+    # datum shift to WGS84 (position vector)
+    n = a/math.sqrt(1-e2*math.sin(lat)**2)
+    X, Y, Z = n*math.cos(lat)*math.cos(lon), n*math.cos(lat)*math.sin(lon), n*(1-e2)*math.sin(lat)
+    rx, ry, rz = (math.radians(v/3600) for v in (-0.33009, -1.85269, 1.66969)); s = 1 + 5.4248e-6
+    X, Y, Z = (-24.0024 + s*(X - rz*Y + ry*Z), -17.1032 + s*(rz*X + Y - rx*Z), -17.8444 + s*(-ry*X + rx*Y + Z))
+    a, f = 6378137.0, 1/298.257223563; e2 = f*(2-f); h = math.hypot(X, Y)
+    lat = math.atan2(Z, h*(1-e2))
+    for _ in range(5): lat = math.atan2(Z + e2*a/math.sqrt(1-e2*math.sin(lat)**2)*math.sin(lat), h)
+    return math.degrees(lat), math.degrees(math.atan2(Y, X))
+
+def meters(p, q):
+    return math.hypot((p[0]-q[0])*111000, (p[1]-q[1])*94500)
+
+def read_list(path):
+    """Third-party list (odata.org.il, CC BY, 2024). Conflicting or far-off points are dropped, never guessed."""
+    groups = collections.defaultdict(list)
+    with gzip.open(path, "rt", encoding="utf-8", newline="") as fh:
+        for city, street, num, x, y in csv.reader(fh):
+            groups[city, street, num].append(itm_to_wgs84(float(x), float(y)))
+    by_city = collections.defaultdict(list)
+    for k, pts in groups.items(): by_city[k[0]].append(pts[0])
+    mid = {c: (sorted(p[0] for p in v)[len(v)//2], sorted(p[1] for p in v)[len(v)//2]) for c, v in by_city.items()}
+    out, bad = [], collections.Counter()
+    for (city, street, num), pts in groups.items():
+        if any(meters(pts[0], p) > 200 for p in pts): bad["list_conflicting"] += 1
+        elif meters(pts[0], mid[city]) > 15000: bad["list_far_from_city"] += 1
+        else: out.append([city, street, num, *pts[0]])
+    return out, bad
+
 def read_official():
     """{locality: [streets]} from data.gov.il"""
     out, offset = collections.defaultdict(list), 0
@@ -135,7 +180,7 @@ class Locator:
         return (best[1], False) if best else (None, False)
 
 # ---------- build ----------
-def build(raw, official, out, gov=()):
+def build(raw, official, out, gov=(), extra=()):
     loc = Locator(raw)
     cities = {}
     def city(name):
@@ -183,14 +228,32 @@ def build(raw, official, out, gov=()):
         c["houses"].setdefault(key, {})[num.strip()] = [round(lat,5), round(lon,5)]
         stats["address_points"] += 1
 
+    compare = collections.defaultdict(list)
+    for name, sname, num, lat, lon in extra:   # fills gaps only; third element marks the source
+        c = city(name)
+        key = street(c, sname)
+        pt = [round(lat,5), round(lon,5)]
+        old = c["houses"].setdefault(key, {}).get(num)
+        if old:
+            compare["osm"].append(meters(old, pt)); continue
+        c["houses"][key][num] = pt + [1]
+        if not c["streets"][key]["pt"]: c["streets"][key]["pt"] = pt
+        stats["list_points"] += 1
+
     for name, sname, num, lat, lon in gov:   # government points override OpenStreetMap
         c = city(name)
         key = street(c, sname)
         pt = [round(lat,5), round(lon,5)]
-        c["houses"].setdefault(key, {})[num] = pt
+        old = c["houses"].setdefault(key, {}).get(num)
+        if old and len(old) == 3: compare["city_file"].append(meters(old, pt))
+        c["houses"][key][num] = pt
         if not c["streets"][key]["pt"]: c["streets"][key]["pt"] = pt
         stats["gov_points"] += 1
 
+    for label, d in compare.items():
+        d.sort()
+        print(f"ACCURACY list vs {label}: n={len(d)} median={d[len(d)//2]:.0f}m p90={d[len(d)*9//10]:.0f}m "
+              f"under50m={sum(x<=50 for x in d)*100/len(d):.0f}% over500m={sum(x>500 for x in d)*100/len(d):.1f}%")
     os.makedirs(out + "/db", exist_ok=True)
     version = time.strftime("%Y-%m-%dT%H%M")
     core, report, total = {"version": version, "cities": []}, [], 0
@@ -236,7 +299,7 @@ def main():
     args = sys.argv[1:]
     if args[0] == "--fixture":
         data = json.load(open(args[1], encoding="utf-8"))
-        build(data["raw"], data["official"], args[2], data.get("gov", [])); return
+        build(data["raw"], data["official"], args[2], data.get("gov", []), data.get("extra", [])); return
     try: official = read_official()
     except Exception as e:
         print("WARNING: official street list failed:", e); official = None
@@ -244,7 +307,9 @@ def main():
     except Exception as e:
         print("WARNING: government address file failed:", e); gov = []
     raw = read_pbf(args[0])
-    m = build(raw, official, args[1], gov)
+    extra, bad = read_list(os.path.join(os.path.dirname(os.path.abspath(__file__)), "addresses_odata.csv.gz"))
+    print("LIST", len(extra), dict(bad))
+    m = build(raw, official, args[1], gov, extra)
     print(json.dumps(m["stats"]), m["points"], m["bytes"])
     if m["points"] == 0: sys.exit("no addresses found, refusing to publish")
 

@@ -104,12 +104,13 @@ async function lookup() {
   const version = (await get("manifest")).version;
   const houses = c.houses ? await unpack(await get(version + "/" + c.houses)) : {};
   const street = houses[sk] || {};
-  if (street[num]) return say(`מדויק: ${street[num].join(", ")}`);
+  const where = p => p.slice(0, 2).join(", ");
+  if (street[num]) return say(`${street[num][2] ? "מדויק לפי רשימת כתובות מ־2024" : "מדויק"}: ${where(street[num])}`);
   const n = parseInt(num, 10);
   if (sk && n) {
     const known = Object.keys(street).map(h => [h, parseInt(h, 10)]).filter(h => h[1]);
     known.sort((x, y) => (Math.abs(x[1] - n) % 2) - (Math.abs(y[1] - n) % 2) || Math.abs(x[1] - n) - Math.abs(y[1] - n));
-    if (known.length) return say(`מקורב — אין מספר ${num}, מוצג בית ${known[0][0]} באותו רחוב: ${street[known[0][0]].join(", ")}`);
+    if (known.length) return say(`מקורב — אין מספר ${num}, מוצג בית ${known[0][0]} באותו רחוב: ${where(street[known[0][0]])}`);
   }
   const pt = sk ? c.streets[sk][1] : c.center;
   say(pt ? `מקורב — ${sk ? "אין מספרי בית מתאימים, מוצגת נקודה על הרחוב" : "מרכז היישוב"}: ${pt.join(", ")}`
