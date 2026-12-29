@@ -9,10 +9,5 @@ for t in ["כתובות","כתובת","קואורדינטות","נקודות צ�
     except Exception as e: print("INFO ERR", t, e)
 print("INFO found", len(seen))
 for n, p in seen.items():
-    for res in p.get("resources", []):
-        if not res.get("datastore_active"): continue
-        try: d = api("datastore_search", resource_id=res["id"], limit=2)
-        except Exception: continue
-        f = " ".join(x["id"] for x in d["fields"]); total = d.get("total") or 0
-        if total > 20000 and re.search(r"\b(lat|lon|lng|x|y|X|Y|latitude|longitude)\b|קו רוחב|קו אורך|נ\.צ|coord", f, re.I):
-            print("INFO HIT", json.dumps({"pkg": n, "title": p.get("title"), "org": (p.get("organization") or {}).get("title"), "license": p.get("license_title"), "modified": res.get("last_modified") or res.get("created"), "res": res["id"], "total": total, "sample": d["records"], "notes": (p.get("notes") or "")[:500]}, ensure_ascii=False))
+    res = p.get("resources", [])
+    print("INFO PKG", n, "|", (p.get("title") or "")[:90], "|", p.get("license_title"), "|", "; ".join(f"{r.get('name','')[:40]} [{r.get('format')}] {r.get('size')} {r.get('datastore_active')}" for r in res[:4]))
