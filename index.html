@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>מסלולי הפצה</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<style>
+body{font-family:system-ui,sans-serif;margin:0;padding:16px;max-width:560px;margin-inline:auto;font-size:17px}
+input,button{font:inherit;width:100%;box-sizing:border-box;padding:12px;margin:4px 0;border-radius:8px;border:1px solid #888}
+button{background:#1557b0;color:#fff;border:0}
+#out{white-space:pre-wrap;padding:8px 0}
+</style>
+</head>
+<body>
+<h1>מסלולי הפצה — שלב 1</h1>
+<p id="status">בודק את המאגר…</p>
+<progress id="bar" max="1" value="0" style="width:100%"></progress>
+<button id="dl">הורד את כל הארץ</button>
+<a href="report.html">דוח כיסוי לפי יישוב</a>
+<h2>בדיקת איתור</h2>
+<input id="city" placeholder="יישוב">
+<input id="street" placeholder="רחוב (אפשר להשאיר ריק ביישוב בלי רחובות)">
+<input id="num" placeholder="מספר בית">
+<button id="go">אתר</button>
+<div id="out"></div>
+<p><small>נתוני מפה: © תורמי OpenStreetMap, רישיון ODbL. רחובות: data.gov.il.</small></p>
+<script src="app.js"></script>
+</body>
+</html>
