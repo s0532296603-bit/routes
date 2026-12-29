@@ -5,6 +5,14 @@ import sys, os, re, json, gzip, math, time, html, urllib.request, urllib.parse, 
 
 STREETS_RESOURCE = os.environ.get("STREETS_RESOURCE", "9ad3862c-8391-4b2f-84a4-2d4c68625f4b")
 
+# Government files with house coordinates: (locality, data.gov.il resource)
+GOV_ADDRESSES = [("באר שבע", "66755b06-bf71-4e4e-989b-e6ee98cffb68")]
+
+def loose(key):
+    """Street key without type word and leading ה. Keep identical to app.js."""
+    k = re.sub(r"^(שדרות|שד|דרך|סמטת|סמטה|סמ|שביל) ", "", key)
+    return k[1:] if len(k) > 3 and k.startswith("ה") else k
+
 def norm(s):
     s = re.sub(r"[\"'`׳״.]", "", s or "")
     s = re.sub(r"[-־–,()]", " ", s)
@@ -50,6 +58,29 @@ def read_pbf(path):
                 p = rings[0]; address(t, sum(x[0] for x in p)/len(p), sum(x[1] for x in p)/len(p))
     H().apply_file(path, locations=True)
     return raw
+
+def fetch(resource):
+    offset = 0
+    while True:
+        q = urllib.parse.urlencode({"resource_id": resource, "limit": 32000, "offset": offset})
+        req = urllib.request.Request("https://data.gov.il/api/3/action/datastore_search?" + q,
+                                     headers={"User-Agent": "datagov-external-client"})
+        rows = json.load(urllib.request.urlopen(req, timeout=120))["result"]["records"]
+        if not rows: return
+        yield from rows
+        offset += len(rows)
+
+def read_gov():
+    """[[locality, street, number, lat, lon]]"""
+    out = []
+    for city, resource in GOV_ADDRESSES:
+        for r in fetch(resource):
+            try: lat, lon = float(r["lat"]), float(r["lon"])
+            except (TypeError, ValueError): continue
+            num = str(r.get("HouseNuber") or "").strip() + str(r.get("letter") or "").strip()
+            street = str(r.get("streetName") or "").strip()
+            if street and num and 29 < lat < 34 and 34 < lon < 36: out.append([city, street, num, lat, lon])
+    return out
 
 def read_official():
     """{locality: [streets]} from data.gov.il"""
@@ -104,7 +135,7 @@ class Locator:
         return (best[1], False) if best else (None, False)
 
 # ---------- build ----------
-def build(raw, official, out):
+def build(raw, official, out, gov=()):
     loc = Locator(raw)
     cities = {}
     def city(name):
@@ -112,8 +143,16 @@ def build(raw, official, out):
         if k not in cities:
             cities[k] = {"name": name, "official": False, "streets": {}, "hoods": [], "houses": {}, "center": None}
         return cities[k]
+    def skey(c, name):
+        """Existing key for this name; merges a spelling variant only if it is the single candidate."""
+        k = norm(name)
+        if k in c["streets"]: return k
+        same = [x for x in c["streets"] if loose(x) == loose(k)]
+        return same[0] if len(same) == 1 else k
     def street(c, name):
-        return c["streets"].setdefault(norm(name), {"name": name, "pt": None})
+        k = skey(c, name)
+        c["streets"].setdefault(k, {"name": name, "pt": None})
+        return k
     for name, streets in (official or {}).items():
         c = city(name); c["name"], c["official"] = name, True
         for s in streets:
@@ -128,7 +167,8 @@ def build(raw, official, out):
     for name, lat, lon in raw["streets"]:
         owner, _ = loc.find(lat, lon)
         if not owner: stats["streets_without_city"] += 1; continue
-        street(city(owner), name)["pt"] = [round(lat,5), round(lon,5)]
+        c = city(owner)
+        c["streets"][street(c, name)]["pt"] = [round(lat,5), round(lon,5)]
     for sname, num, lat, lon, tagged in raw["addresses"]:
         owner, exact = loc.find(lat, lon)
         if tagged:
@@ -139,13 +179,20 @@ def build(raw, official, out):
         if not owner: stats["addresses_without_city"] += 1; continue
         if not tagged and not exact: stats["addresses_city_by_distance"] += 1; continue
         c = city(owner)
-        key = norm(sname) if sname else ""
-        if sname: street(c, sname)
+        key = street(c, sname) if sname else ""
         c["houses"].setdefault(key, {})[num.strip()] = [round(lat,5), round(lon,5)]
         stats["address_points"] += 1
 
+    for name, sname, num, lat, lon in gov:   # government points override OpenStreetMap
+        c = city(name)
+        key = street(c, sname)
+        pt = [round(lat,5), round(lon,5)]
+        c["houses"].setdefault(key, {})[num] = pt
+        if not c["streets"][key]["pt"]: c["streets"][key]["pt"] = pt
+        stats["gov_points"] += 1
+
     os.makedirs(out + "/db", exist_ok=True)
-    version = time.strftime("%Y-%m-%d")
+    version = time.strftime("%Y-%m-%dT%H%M")
     core, report, total = {"version": version, "cities": []}, [], 0
     def write(name, obj):
         data = gzip.compress(json.dumps(obj, ensure_ascii=False, separators=(",",":")).encode(), 9)
@@ -164,7 +211,7 @@ def build(raw, official, out):
                        "streets_with_numbers": covered, "points": points})
     total += write("core.gz", core)
     manifest = {"version": version, "bytes": total, "files": ["core.gz"] + [c["houses"] for c in core["cities"] if c["houses"]],
-                "points": stats["address_points"], "cities": len(report), "official_loaded": bool(official), "stats": stats}
+                "points": sum(r["points"] for r in report), "cities": len(report), "official_loaded": bool(official), "stats": stats}
     json.dump(manifest, open(f"{out}/db/manifest.json", "w"), ensure_ascii=False)
     write_report(report, manifest, out + "/report.html")
     return manifest
@@ -189,12 +236,15 @@ def main():
     args = sys.argv[1:]
     if args[0] == "--fixture":
         data = json.load(open(args[1], encoding="utf-8"))
-        build(data["raw"], data["official"], args[2]); return
+        build(data["raw"], data["official"], args[2], data.get("gov", [])); return
     try: official = read_official()
     except Exception as e:
         print("WARNING: official street list failed:", e); official = None
+    try: gov = read_gov()
+    except Exception as e:
+        print("WARNING: government address file failed:", e); gov = []
     raw = read_pbf(args[0])
-    m = build(raw, official, args[1])
+    m = build(raw, official, args[1], gov)
     print(json.dumps(m["stats"]), m["points"], m["bytes"])
     if m["points"] == 0: sys.exit("no addresses found, refusing to publish")
 

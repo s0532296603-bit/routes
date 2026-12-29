@@ -2,6 +2,7 @@
 const $ = id => document.getElementById(id);
 const norm = s => (s || "").replace(/["'`׳״.]/g, "").replace(/[-־–,()]/g, " ").split(/\s+/).filter(Boolean).join(" ")
   .replace(/^(רחוב|רח) /, "").replace(/יי/g, "י").replace(/וו/g, "ו").toLowerCase();
+const loose = k => { k = k.replace(/^(שדרות|שד|דרך|סמטת|סמטה|סמ|שביל) /, ""); return k.length > 3 && k[0] === "ה" ? k.slice(1) : k; };
 let core = null;
 
 const db = () => new Promise((ok, no) => {
@@ -61,19 +62,58 @@ async function download() {
   $("dl").disabled = false;
 }
 
+function choices(text, names, field) {
+  $("out").textContent = text;
+  for (const name of names.slice(0, 12)) {
+    const btn = document.createElement("button");
+    btn.textContent = name;
+    btn.onclick = () => { $(field).value = name; lookup(); };
+    $("out").append(btn);
+  }
+}
+
 async function lookup() {
   if (!core) { $("out").textContent = "קודם הורד את המאגר."; return; }
-  const t = performance.now(), say = s => $("out").textContent = s + `\nזמן: ${(performance.now() - t).toFixed(0)} אלפיות שנייה`;
-  const c = core.cities.find(x => x.key === norm($("city").value));
-  if (!c) return say("היישוב לא נמצא.");
-  const sk = norm($("street").value), num = $("num").value.trim();
-  if (sk && !c.streets[sk]) return say(`הרחוב לא נמצא ב${c.name}.`);
-  const houses = c.houses ? await unpack(await get((await get("manifest")).version + "/" + c.houses)) : {};
-  const exact = (houses[sk] || {})[num];
-  if (exact) return say(`מדויק (לפי OpenStreetMap): ${exact.join(", ")}`);
-  const near = sk ? c.streets[sk][1] : c.center;
-  say(near ? `מקורב — ${sk ? "אין מספר כזה ברחוב, מוצגת נקודה על הרחוב" : "מרכז היישוב"}: ${near.join(", ")}`
-           : "אין במאגר מיקום לכתובת הזו.");
+  const t = performance.now();
+  let note = "";
+  const say = s => $("out").textContent = note + s + `\nזמן: ${(performance.now() - t).toFixed(0)} אלפיות שנייה`;
+
+  const cq = norm($("city").value);
+  if (!cq) return say("חסר שם יישוב.");
+  let c = core.cities.find(x => x.key === cq);
+  if (!c) {
+    const near = core.cities.filter(x => x.key.startsWith(cq + " "));
+    if (near.length > 1) return choices("לאיזה יישוב התכוונת?", near.map(x => x.name), "city");
+    if (!near.length) return say("היישוב לא נמצא.");
+    c = near[0]; note += `יישוב: ${c.name}\n`;
+  }
+
+  let sk = norm($("street").value);
+  if (sk && !c.streets[sk]) {
+    const keys = Object.keys(c.streets), want = loose(sk);
+    const same = keys.filter(k => loose(k) === want);
+    if (same.length === 1) { sk = same[0]; note += `רחוב: ${c.streets[sk][0]}\n`; }
+    else {
+      const part = same.length ? same : keys.filter(k => ` ${loose(k)} `.includes(` ${want} `));
+      if (part.length) return choices("לאיזה רחוב התכוונת?", part.map(k => c.streets[k][0]), "street");
+      return say(`הרחוב לא נמצא ב${c.name}.`);
+    }
+  }
+
+  const num = $("num").value.trim();
+  const version = (await get("manifest")).version;
+  const houses = c.houses ? await unpack(await get(version + "/" + c.houses)) : {};
+  const street = houses[sk] || {};
+  if (street[num]) return say(`מדויק: ${street[num].join(", ")}`);
+  const n = parseInt(num, 10);
+  if (sk && n) {
+    const known = Object.keys(street).map(h => [h, parseInt(h, 10)]).filter(h => h[1]);
+    known.sort((x, y) => (Math.abs(x[1] - n) % 2) - (Math.abs(y[1] - n) % 2) || Math.abs(x[1] - n) - Math.abs(y[1] - n));
+    if (known.length) return say(`מקורב — אין מספר ${num}, מוצג בית ${known[0][0]} באותו רחוב: ${street[known[0][0]].join(", ")}`);
+  }
+  const pt = sk ? c.streets[sk][1] : c.center;
+  say(pt ? `מקורב — ${sk ? "אין מספרי בית מתאימים, מוצגת נקודה על הרחוב" : "מרכז היישוב"}: ${pt.join(", ")}`
+         : "אין במאגר מיקום לכתובת הזו.");
 }
 
 $("dl").onclick = download;
