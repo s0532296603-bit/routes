@@ -111,16 +111,50 @@ def itm_to_wgs84(x, y):
 def meters(p, q):
     return math.hypot((p[0]-q[0])*111000, (p[1]-q[1])*94500)
 
+def words(name):
+    """Word set that ignores order, leading ה and the letters אוי (spelling variants)."""
+    return frozenset(re.sub("[אוי]", "", w) or w for w in
+                     (w[1:] if len(w) > 2 and w.startswith("ה") else w for w in norm(name).split()))
+
+def repair_rows(rows):
+    """Some list rows carry the street name inside the number ("שלמה בובר 34"). Returns
+    (clean rows, repaired rows, number of rows dropped because the two names disagree)."""
+    clean, broken, streets = [], [], {}
+    for r in rows:
+        if re.fullmatch(r"\d+\s?[א-ת]?", r[2]):
+            clean.append(r); streets.setdefault((r[0], words(r[1])), r[1])
+        else: broken.append(r)
+    fixed, dropped = [], 0
+    for city, col, num, x, y in broken:
+        m = re.fullmatch(r"(.*?[א-ת].*?|ה)\s+(\d+\s?[א-ת]?)", num)
+        name = None
+        if m:
+            text, num = m.group(1), m.group(2).replace(" ", "")
+            a, b = words(text), words(col)
+            if text in ("דרך", "שדרות", "שד", "סמטת", "שביל"): name = text + " " + col
+            elif text == "ה" or a <= b or norm(col).startswith(norm(text)): name = col
+            elif b < a: name = streets.get((city, a), col)
+            else: name = streets.get((city, a | b))
+        if name: fixed.append([city, name, num, x, y])
+        else: dropped += 1
+    return clean, fixed, dropped
+
 def read_list(path):
     """Third-party list (odata.org.il, CC BY, 2024). Conflicting or far-off points are dropped, never guessed."""
-    groups = collections.defaultdict(list)
     with gzip.open(path, "rt", encoding="utf-8", newline="") as fh:
-        for city, street, num, x, y in csv.reader(fh):
-            groups[city, street, num].append(itm_to_wgs84(float(x), float(y)))
+        clean, fixed, dropped = repair_rows(csv.reader(fh))
+    groups = collections.defaultdict(list)
+    for city, street, num, x, y in clean:
+        groups[city, street, num].append(itm_to_wgs84(float(x), float(y)))
+    repaired = collections.defaultdict(list)   # only fills numbers the clean rows do not have
+    for city, street, num, x, y in fixed:
+        if (city, street, num) not in groups:
+            repaired[city, street, num].append(itm_to_wgs84(float(x), float(y)))
+    groups.update(repaired)
     by_city = collections.defaultdict(list)
     for k, pts in groups.items(): by_city[k[0]].append(pts[0])
     mid = {c: (sorted(p[0] for p in v)[len(v)//2], sorted(p[1] for p in v)[len(v)//2]) for c, v in by_city.items()}
-    out, bad = [], collections.Counter()
+    out, bad = [], collections.Counter(list_repaired=len(repaired), list_unrepairable=dropped)
     for (city, street, num), pts in groups.items():
         if any(meters(pts[0], p) > 200 for p in pts): bad["list_conflicting"] += 1
         elif meters(pts[0], mid[city]) > 15000: bad["list_far_from_city"] += 1

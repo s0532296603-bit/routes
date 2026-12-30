@@ -95,6 +95,21 @@ function choices(text, names, field) {
   }
 }
 
+// Two far-apart areas (over 500 m) whose house numbers overlap: probably two streets with one name.
+function twoAreas(street) {
+  const left = Object.entries(street).filter(([h]) => parseInt(h, 10)).map(([h, p]) => [parseInt(h, 10), p]);
+  const near = (p, q) => Math.hypot((p[0] - q[0]) * 111000, (p[1] - q[1]) * 94500) <= 500;
+  const ranges = [];
+  while (left.length) {
+    const area = [left.pop()];
+    for (let i = 0; i < area.length; i++)
+      for (let j = left.length - 1; j >= 0; j--)
+        if (near(area[i][1], left[j][1])) area.push(...left.splice(j, 1));
+    if (area.length >= 3) ranges.push([Math.min(...area.map(x => x[0])), Math.max(...area.map(x => x[0]))]);
+  }
+  return ranges.some((a, i) => ranges.slice(i + 1).some(b => a[0] <= b[1] && b[0] <= a[1]));
+}
+
 async function lookup() {
   if (!core) { $("out").textContent = "קודם הורד את המאגר."; return; }
   const t = performance.now();
@@ -103,12 +118,14 @@ async function lookup() {
   $("fix").textContent = "";
   const fixes = await loadFixes();
   let found = null;   // the located locality
+  let split = false;
   let street_ = norm($("street").value);   // resolved street, for the fix key
   const say = (s, point) => {
     const number = $("num").value.trim();
     const key = [found ? found.key : norm($("city").value), street_, number].join("|");
     const fix = fixes[key];
     if (fix) { s = `מדויק — תוקן ידנית: ${ltr(fix.join(", "))}`; point = fix; }
+    else if (split) s += "\nשים לב: ברחוב הזה יש שני אזורים מרוחקים עם מספרים חופפים. ודא שכונה לפני הנסיעה.";
     $("out").textContent = note + s + `\nזמן: ${(performance.now() - t).toFixed(0)} אלפיות שנייה`;
     if (!$("city").value.trim()) return;
     navLinks(found ? found.name : $("city").value.trim(), point, !!fix);
@@ -150,6 +167,7 @@ async function lookup() {
   const version = (await get("manifest")).version;
   const houses = c.houses ? await unpack(await get(version + "/" + c.houses)) : {};
   const street = houses[sk] || {};
+  split = !!sk && twoAreas(street);
   const where = p => ltr(p.slice(0, 2).join(", "));
   const labels = ["מדויק", "מדויק לפי רשימת כתובות מ־2024", "לבדיקה — המיקום חשוד (המקורות חלוקים או רחוק מהבתים הסמוכים)"];
   if (street[num]) return say(`${labels[street[num][2] || 0]}: ${where(street[num])}`, street[num]);
