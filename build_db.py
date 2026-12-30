@@ -183,9 +183,15 @@ def suspect(pt): return pt[:2] + [SUSPECT]
 
 def signature(key): return " ".join(sorted(loose(key).split()))
 
+# The same locality under an old or partial name
+CITY_ALIASES = {"נצרת עילית": "נוף הגליל", "בנימינה": "בנימינה-גבעת עדה", "עופרים": "בית אריה",
+                "שהם": "שוהם", "כוכב יאיר": "כוכב יאיר-צור יגאל", "עפרה": "עופרה",
+                "אדם": "גבע בנימין", "מכמש": "מעלה מכמש", "Modiin Ilit": "מודיעין עילית"}
+
 def fix_name(name):
     """Some official locality names arrive with reversed parentheses."""
     name = re.sub(r"\)([^()]*)\(", r"(\1)", name)
+    name = CITY_ALIASES.get(name, name)
     return {"מושב מרחביה": "מרחביה (מושב)", "קיבוץ מרחביה": "מרחביה (קיבוץ)"}.get(name, name)
 
 def merge_variants(c, official_keys, stats):
@@ -223,6 +229,14 @@ def flag_outliers(c, stats):
             if meters(houses[h], mid) > 500: bad.append(h)
         for h in bad:   # flagged after the scan, so the result does not depend on order
             houses[h] = suspect(houses[h]); stats["outliers"] += 1
+
+def set_street_points(c):
+    """A street with known houses is represented by its most central verified house."""
+    for key, houses in c["houses"].items():
+        pts = [p for p in houses.values() if len(p) < 3 or p[2] != SUSPECT]
+        if not key or not pts: continue
+        mid = [sorted(p[i] for p in pts)[len(pts)//2] for i in (0, 1)]
+        c["streets"][key]["pt"] = min(pts, key=lambda p: meters(p, mid))[:2]
 
 # ---------- build ----------
 def build(raw, official, out, gov=(), extra=(), synonyms=None):
@@ -336,6 +350,7 @@ def build(raw, official, out, gov=(), extra=(), synonyms=None):
     for k, c in cities.items():
         merge_variants(c, official_keys[k], stats)
         flag_outliers(c, stats)
+        set_street_points(c)
     print("QUALITY", {x: stats[x] for x in ("variants_merged", "variant_conflicts", "source_conflicts", "outliers")})
     os.makedirs(out + "/db", exist_ok=True)
     version = time.strftime("%Y-%m-%dT%H%M")
@@ -348,7 +363,8 @@ def build(raw, official, out, gov=(), extra=(), synonyms=None):
         points = sum(len(v) for v in c["houses"].values())
         nstreets = len(c["streets"])
         covered = sum(1 for s in c["streets"] if c["houses"].get(s))
-        entry = {"name": c["name"], "key": k, "center": c["center"], "hoods": c["hoods"], "alias": c["alias"],
+        aka = [norm(old) for old, new in CITY_ALIASES.items() if norm(new) == k]
+        entry = {"name": c["name"], "key": k, "aka": aka, "center": c["center"], "hoods": c["hoods"], "alias": c["alias"],
                  "streets": {s: [v["name"], v["pt"]] for s, v in c["streets"].items()}, "houses": None}
         if points:
             entry["houses"] = f"h{i}.gz"; total += write(entry["houses"], c["houses"])

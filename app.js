@@ -3,6 +3,7 @@ const $ = id => document.getElementById(id);
 const norm = s => (s || "").replace(/["'`׳״.]/g, "").replace(/[-־–,()]/g, " ").split(/\s+/).filter(Boolean).join(" ")
   .replace(/^(רחוב|רח) /, "").replace(/יי/g, "י").replace(/וו/g, "ו").toLowerCase();
 const loose = k => { k = k.replace(/^(שדרות|שד|דרך|סמטת|סמטה|סמ|שביל) /, ""); return k.length > 3 && k[0] === "ה" ? k.slice(1) : k; };
+const ltr = s => "\u2066" + s + "\u2069";   // keeps "lat, lon" in order inside Hebrew text
 let core = null;
 
 const db = () => new Promise((ok, no) => {
@@ -107,7 +108,7 @@ async function lookup() {
     const number = $("num").value.trim();
     const key = [found ? found.key : norm($("city").value), street_, number].join("|");
     const fix = fixes[key];
-    if (fix) { s = `מדויק — תוקן ידנית: ${fix.join(", ")}`; point = fix; }
+    if (fix) { s = `מדויק — תוקן ידנית: ${ltr(fix.join(", "))}`; point = fix; }
     $("out").textContent = note + s + `\nזמן: ${(performance.now() - t).toFixed(0)} אלפיות שנייה`;
     if (!$("city").value.trim()) return;
     navLinks(found ? found.name : $("city").value.trim(), point, !!fix);
@@ -117,6 +118,10 @@ async function lookup() {
   const cq = norm($("city").value);
   if (!cq) return say("חסר שם יישוב.");
   let c = core.cities.find(x => x.key === cq);
+  if (!c) {
+    c = core.cities.find(x => (x.aka || []).includes(cq));
+    if (c) note += `יישוב: ${c.name}\n`;
+  }
   if (!c) {
     const near = core.cities.filter(x => x.key.startsWith(cq + " "));
     if (near.length > 1) return choices("לאיזה יישוב התכוונת?", near.map(x => x.name), "city");
@@ -145,7 +150,7 @@ async function lookup() {
   const version = (await get("manifest")).version;
   const houses = c.houses ? await unpack(await get(version + "/" + c.houses)) : {};
   const street = houses[sk] || {};
-  const where = p => p.slice(0, 2).join(", ");
+  const where = p => ltr(p.slice(0, 2).join(", "));
   const labels = ["מדויק", "מדויק לפי רשימת כתובות מ־2024", "לבדיקה — המיקום חשוד (המקורות חלוקים או רחוק מהבתים הסמוכים)"];
   if (street[num]) return say(`${labels[street[num][2] || 0]}: ${where(street[num])}`, street[num]);
   const signature = k => loose(k).split(" ").sort().join(" ");
@@ -155,10 +160,13 @@ async function lookup() {
   if (sk && n) {
     const known = Object.keys(street).filter(h => street[h][2] !== 2).map(h => [h, parseInt(h, 10)]).filter(h => h[1]);
     known.sort((x, y) => (Math.abs(x[1] - n) % 2) - (Math.abs(y[1] - n) % 2) || Math.abs(x[1] - n) - Math.abs(y[1] - n));
+    const all = known.map(h => h[1]), low = Math.min(...all), high = Math.max(...all);
+    if (known.length && (n > high + 4 || n < low - 4))
+      return say(`שים לב: מספר ${num} מחוץ לטווח המוכר ברחוב (${low} עד ${high}). בדוק את הכתובת. מקורב — מוצגת נקודה על הרחוב: ${where(c.streets[sk][1])}`, c.streets[sk][1]);
     if (known.length) return say(`מקורב — אין מספר ${num}, מוצג בית ${known[0][0]} באותו רחוב: ${where(street[known[0][0]])}`, street[known[0][0]]);
   }
   const pt = sk ? c.streets[sk][1] : c.center;
-  say(pt ? `מקורב — ${sk ? "אין מספרי בית מתאימים, מוצגת נקודה על הרחוב" : "מרכז היישוב"}: ${pt.join(", ")}`
+  say(pt ? `מקורב — ${sk ? "אין מספרי בית מתאימים, מוצגת נקודה על הרחוב" : "מרכז היישוב"}: ${ltr(pt.join(", "))}`
          : "אין במאגר מיקום לכתובת הזו.", pt);
 }
 

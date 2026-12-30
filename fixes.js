@@ -62,7 +62,7 @@ function fixPanel(key, existing) {
   const info = document.createElement("p"), pending = document.createElement("div");
   const offer = (point, warning) => {
     pending.textContent = "";
-    info.textContent = `${point[0].toFixed(5)}, ${point[1].toFixed(5)}` + (warning ? ` — ${warning}` : "");
+    info.textContent = ltr(`${point[0].toFixed(5)}, ${point[1].toFixed(5)}`) + (warning ? ` — ${warning}` : "");
     const map = document.createElement("a");
     map.className = "nav second"; map.target = "_blank"; map.rel = "noopener";
     map.textContent = "בדוק במפה לפני שמירה";
