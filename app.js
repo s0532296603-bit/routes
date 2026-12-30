@@ -153,7 +153,7 @@ async function lookup() {
     const names = [...Object.keys(c.streets).map(k => [k, k]), ...Object.entries(alias)];   // [written form, street]
     const find = test => [...new Set(names.filter(([form]) => test(loose(form))).map(n => n[1]))];
     const want = loose(sk);
-    const order = f => f.split(" ").sort().join(" ");   // "חיים הלר" = "הלר חיים"
+    const order = f => f.split(" ").map(w => w.length > 2 && w[0] === "ה" ? w.slice(1) : w).sort().join(" ");   // "חיים הלר" = "הלר חיים"
     let same = alias[sk] ? [alias[sk]] : find(f => f === want);
     if (!same.length) same = find(f => order(f) === order(want));
     if (same.length === 1) { sk = same[0]; note += `רחוב: ${c.streets[sk][0]}\n`; }
