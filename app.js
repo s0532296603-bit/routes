@@ -62,7 +62,27 @@ async function download() {
   $("dl").disabled = false;
 }
 
+// Navigation by address text uses the navigation app's own data; "by point" uses ours.
+function navLinks(city, point) {
+  const address = [[$("street").value.trim(), $("num").value.trim()].filter(Boolean).join(" "), city].filter(Boolean).join(", ");
+  const q = encodeURIComponent(address);
+  const links = [["ניווט ב־Waze לפי הכתובת", `https://waze.com/ul?q=${q}&navigate=yes`],
+                 ["ניווט ב־Google Maps לפי הכתובת", `https://www.google.com/maps/dir/?api=1&destination=${q}&travelmode=driving`]];
+  if (point) {
+    const ll = point[0] + "," + point[1];
+    links.push(["Waze לנקודה שלנו", `https://waze.com/ul?ll=${ll}&navigate=yes`],
+               ["Google Maps לנקודה שלנו", `https://www.google.com/maps/dir/?api=1&destination=${ll}&travelmode=driving`]);
+  }
+  for (const [text, url] of links) {
+    const a = document.createElement("a");
+    a.className = url.includes("ll=") || /destination=-?\d+\.\d+,/.test(url) ? "nav second" : "nav";
+    a.textContent = text; a.href = url; a.target = "_blank"; a.rel = "noopener";
+    $("nav").append(a);
+  }
+}
+
 function choices(text, names, field) {
+  $("nav").textContent = "";
   $("out").textContent = text;
   for (const name of names.slice(0, 12)) {
     const btn = document.createElement("button");
@@ -76,7 +96,12 @@ async function lookup() {
   if (!core) { $("out").textContent = "קודם הורד את המאגר."; return; }
   const t = performance.now();
   let note = "";
-  const say = s => $("out").textContent = note + s + `\nזמן: ${(performance.now() - t).toFixed(0)} אלפיות שנייה`;
+  $("nav").textContent = "";
+  let found = null;   // the located locality
+  const say = (s, point) => {
+    $("out").textContent = note + s + `\nזמן: ${(performance.now() - t).toFixed(0)} אלפיות שנייה`;
+    if ($("city").value.trim()) navLinks(found ? found.name : $("city").value.trim(), point);
+  };
 
   const cq = norm($("city").value);
   if (!cq) return say("חסר שם יישוב.");
@@ -88,6 +113,7 @@ async function lookup() {
     c = near[0]; note += `יישוב: ${c.name}\n`;
   }
 
+  found = c;
   let sk = norm($("street").value);
   if (sk && !c.streets[sk]) {
     const alias = c.alias || {};
@@ -109,7 +135,7 @@ async function lookup() {
   const street = houses[sk] || {};
   const where = p => p.slice(0, 2).join(", ");
   const labels = ["מדויק", "מדויק לפי רשימת כתובות מ־2024", "לבדיקה — המיקום חשוד (המקורות חלוקים או רחוק מהבתים הסמוכים)"];
-  if (street[num]) return say(`${labels[street[num][2] || 0]}: ${where(street[num])}`);
+  if (street[num]) return say(`${labels[street[num][2] || 0]}: ${where(street[num])}`, street[num]);
   const signature = k => loose(k).split(" ").sort().join(" ");
   const twins = sk ? Object.keys(c.streets).filter(k => k !== sk && signature(k) === signature(sk) && (houses[k] || {})[num]) : [];
   if (twins.length) return choices("המספר קיים ברחוב בשם דומה. לאיזה התכוונת?", twins.map(k => c.streets[k][0]), "street");
@@ -117,11 +143,11 @@ async function lookup() {
   if (sk && n) {
     const known = Object.keys(street).filter(h => street[h][2] !== 2).map(h => [h, parseInt(h, 10)]).filter(h => h[1]);
     known.sort((x, y) => (Math.abs(x[1] - n) % 2) - (Math.abs(y[1] - n) % 2) || Math.abs(x[1] - n) - Math.abs(y[1] - n));
-    if (known.length) return say(`מקורב — אין מספר ${num}, מוצג בית ${known[0][0]} באותו רחוב: ${where(street[known[0][0]])}`);
+    if (known.length) return say(`מקורב — אין מספר ${num}, מוצג בית ${known[0][0]} באותו רחוב: ${where(street[known[0][0]])}`, street[known[0][0]]);
   }
   const pt = sk ? c.streets[sk][1] : c.center;
   say(pt ? `מקורב — ${sk ? "אין מספרי בית מתאימים, מוצגת נקודה על הרחוב" : "מרכז היישוב"}: ${pt.join(", ")}`
-         : "אין במאגר מיקום לכתובת הזו.");
+         : "אין במאגר מיקום לכתובת הזו.", pt);
 }
 
 $("dl").onclick = download;
