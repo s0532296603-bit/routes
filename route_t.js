@@ -48,7 +48,7 @@ function streetForms(c) {
 // Returns {city, street, num}; empty strings for what was not recognised.
 function parseAddress(line, defaultCity) {
   const words = norm(cleanLine(line).replace(/[;:|\t]/g, " ")).split(" ").filter(Boolean)
-    .filter(w => !/^(רחוב|רח|כתובת|ישוב|יישוב|עיר|מספר|מס|בית)$/.test(w));
+    .filter((w, i, all) => !/^(רחוב|רח|כתובת)$/.test(w) && !(/^(מספר|מס|בית)$/.test(w) && isNumber(all[i + 1] || "")));
   const cities = [], names = knownCities();
   for (let size = 4; size; size--)
     for (let i = 0; i + size <= words.length; i++) {
@@ -56,6 +56,9 @@ function parseAddress(line, defaultCity) {
       const c = names.get(gram) || (i && /^[בל]/.test(gram) && size > 1 ? names.get(gram.slice(1)) : null);
       if (c) cities.push({ c, from: i, to: i + size });
     }
+  // "תל אביב" inside "תל אביב יפו" is not a second candidate: "יפו" is not a street there.
+  const whole = cities.filter(a => !cities.some(b => b.from <= a.from && b.to >= a.to && b.to - b.from > a.to - a.from));
+  cities.splice(0, cities.length, ...whole);
   const fallback = names.get(norm(defaultCity || ""));
   if (fallback) cities.push({ c: fallback, from: -1, to: -1, fallback: true });
 
