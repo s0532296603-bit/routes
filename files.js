@@ -43,24 +43,65 @@ async function xlsxRows(buf) {
   return { rows, sheets: sheets.length };
 }
 
-// With a recognised header row only the address columns are used, so order numbers do not confuse.
-function rowsToLines(rows) {
+// Which columns hold the address: decided by what is in the cells, helped by the headings.
+function guessColumns(rows, defaultCity) {
   const clean = h => (h || "").replace(/["'׳״.]/g, "").trim();
-  const wanted = { address: /^(כתובת|כתובת מלאה|כתובת למשלוח|כתובת הנמען)$/, city: /^(שם )?(יישוב|ישוב|עיר)$/,
-                   street: /^(שם )?(רחוב)$/, num: /^(מספר בית|מס בית|בית|מספר|מס)$/ };
-  for (let h = 0; h < Math.min(rows.length, 10); h++) {
+  const other = /שם (ה)?(לקוח|נמען|מקבל|איש)|מייל|mail|טלפון|נייד|הזמנה|משלוח|חבילה|הערות/i;   // never address parts
+  const wanted = { address: /כתובת|address/i, city: /(^| )(ה)?(יישוב|ישוב|עיר)( |$)|city/i,
+                   street: /(^| )(ה)?רחוב( |$)|street/i, num: /^(מספר|מס|מס בית|מספר בית|בית|מספר הבית)$/ };
+  let head = -1, named = {};
+  for (let h = 0; h < Math.min(rows.length, 10) && head < 0; h++) {
     const at = {};
     rows[h].forEach((cell, i) => {
-      for (const [key, re] of Object.entries(wanted)) if (at[key] === undefined && re.test(clean(cell))) at[key] = i;
+      const title = clean(cell);
+      if (title.length > 25 || /\d/.test(title)) return;   // data, not a heading
+      for (const [key, re] of Object.entries(wanted))
+        if (at[key] === undefined && re.test(title) && (key === "address" && /כתובת/.test(title) && !/מייל|mail/i.test(title) || !other.test(title)))
+          { at[key] = i; break; }
     });
-    if (at.address === undefined && at.street === undefined) continue;
-    return rows.slice(h + 1).map(r => {
-      const part = k => at[k] === undefined ? "" : r[at[k]] || "";
-      const street = part("address") || [part("street"), part("num")].filter(Boolean).join(" ");
-      return street ? [street, part("city")].filter(Boolean).join(", ") : "";
-    }).filter(Boolean);
+    if (Object.keys(at).length) { head = h; named = at; }
   }
-  return rows.map(r => r.filter(Boolean).join(", ")).filter(Boolean);
+  if (head < 0 && rows.length > 1 && !rows[0].some(c => /\d/.test(c) || knownCities().has(norm(c)))) head = 0;
+  const data = rows.slice(head + 1), sample = data.slice(0, 60);
+  const width = Math.max(0, ...rows.slice(0, 60).map(r => r.length));
+  const columns = [...Array(width).keys()];
+  const share = (i, test) => {
+    const full = sample.filter(r => r[i]);
+    return full.length < sample.length / 3 ? 0 : full.filter(r => test(r[i], r)).length / full.length;
+  };
+  const best = (test, skip = []) => columns.filter(i => !skip.includes(i))
+    .map(i => [share(i, test), i]).filter(x => x[0] >= 0.5).sort((a, b) => b[0] - a[0])[0]?.[1];
+  const isCity = v => knownCities().has(norm(v));
+  let city = named.city;
+  if (city === undefined || share(city, isCity) < 0.2) city = best(isCity) ?? city;
+  const cityOf = r => knownCities().get(norm(r[city] || "")) || knownCities().get(norm(defaultCity || ""));
+  const realStreet = (v, r) => {   // the whole cell is a street of that row's locality
+    const c = cityOf(r), k = norm(v);
+    return !!c && !/\d/.test(v) && !isCity(v) && [k, loose(k), strip(k)].some(x => streetForms(c).has(x));
+  };
+  const fullAddress = (v, r) => {   // "street 12", possibly with the locality
+    if (!/[א-ת]/.test(v) || !/\d/.test(v)) return false;
+    const p = parseAddress(v, cityOf(r)?.name), c = knownCities().get(norm(p.city));
+    return !!p.num && !!c && !!c.streets[norm(p.street)];
+  };
+  let street = best(fullAddress, [city]), num;
+  if (named.street !== undefined && share(named.street, realStreet) >= 0.3) street = named.street;
+  if (street === undefined) street = named.address ?? named.street ?? best(realStreet, [city]);
+  if (street !== undefined && share(street, v => /\d/.test(v)) < 0.5) {   // the number sits in its own column
+    num = named.num;
+    if (num === undefined && share(street + 1, v => /^\d{1,3}\s?[א-ת]?$/.test(v)) >= 0.5) num = street + 1;
+  }
+  return { head, street: street ?? -1, num: num ?? -1, city: city ?? -1 };
+}
+
+function linesFrom(rows, map) {
+  const data = rows.slice(map.head + 1);
+  if (map.street < 0) return data.map(r => r.filter(Boolean).join(", ")).filter(Boolean);
+  return data.map(r => {
+    const part = i => i < 0 ? "" : r[i] || "";
+    const street = [part(map.street), part(map.num)].filter(Boolean).join(" "), city = part(map.city);
+    return part(map.street) ? [street, city && !street.includes(city) ? city : ""].filter(Boolean).join(", ") : "";
+  }).filter(Boolean);
 }
 
 function csvRows(text) {
@@ -99,9 +140,10 @@ async function readAddressFile(file) {
   }
   if (/\.(xlsx|xlsm|xls)$/.test(name)) {
     const { rows, sheets } = await xlsxRows(buf);
-    return { lines: rowsToLines(rows), note: sheets > 1 ? "נקרא רק הגיליון הראשון." : "" };
+    return { rows, note: sheets > 1 ? "נקרא רק הגיליון הראשון." : "" };
   }
   let text = new TextDecoder("utf-8").decode(buf);
   if (text.includes("\ufffd")) text = new TextDecoder("windows-1255").decode(buf);
-  return { lines: name.endsWith(".csv") ? rowsToLines(csvRows(text)) : text.split(/\r?\n/).filter(l => l.trim()), note: "" };
+  if (name.endsWith(".csv")) return { rows: csvRows(text).filter(r => r.some(Boolean)), note: "" };
+  return { lines: text.split(/\r?\n/).filter(l => l.trim()), note: "" };
 }

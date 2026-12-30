@@ -46,9 +46,14 @@ function streetForms(c) {
 }
 
 // Returns {city, street, num}; empty strings for what was not recognised.
+// A list line often carries the recipient's name too: a street is taken from next to the house number.
 function parseAddress(line, defaultCity) {
-  const words = norm(cleanLine(line).replace(/[;:|\t]/g, " ")).split(" ").filter(Boolean)
-    .filter((w, i, all) => !/^(רחוב|רח|כתובת)$/.test(w) && !(/^(מספר|מס|בית)$/.test(w) && isNumber(all[i + 1] || "")));
+  const words = [], part = [];   // part[i]: which comma / dash separated piece word i came from
+  cleanLine(line).split(/[,;|\t]|\s[-–]\s|:/).forEach((piece, p) => {
+    const found = norm(piece).split(" ").filter(Boolean).filter((w, i, all) =>
+      !/^(רחוב|רח|כתובת)$/.test(w) && !(/^(מספר|מס|בית|בניין|בנין)$/.test(w) && isNumber(all[i + 1] || "")));
+    for (const w of found) { words.push(w); part.push(p); }
+  });
   const cities = [], names = knownCities();
   for (let size = 4; size; size--)
     for (let i = 0; i + size <= words.length; i++) {
@@ -64,7 +69,10 @@ function parseAddress(line, defaultCity) {
 
   let best = null;
   for (const city of cities) {
-    const rest = words.filter((w, i) => i < city.from || i >= city.to);
+    const kept = words.map((w, i) => i).filter(i => i < city.from || i >= city.to);
+    const rest = kept.map(i => words[i]), piece = kept.map(i => part[i]);
+    // "word 12": the places a street name can end
+    const numbered = rest.map((w, j) => j).filter(j => j && isNumber(rest[j]) && !isNumber(rest[j - 1]) && piece[j] === piece[j - 1]);
     const forms = streetForms(city.c);
     const base = city.fallback ? 0 : 20 + (city.to - city.from) * 2 + city.from / 100 - (isNumber(words[city.to] || "") ? 10 : 0);
     let found = false;
@@ -76,12 +84,18 @@ function parseAddress(line, defaultCity) {
         const after = isNumber(rest[i + size] || ""), before = isNumber(rest[i - 1] || "");
         const score = base + 30 + size * 3 + (after ? 8 : before ? 4 : 0);
         const num = after ? rest[i + size] : before ? rest[i - 1] : rest.find(isNumber) || "";
+        // next to no number, or only to an order number while "word 12" stands elsewhere: a name, not the street
+        const touches = after || numbered.some(j => j >= i && j < i + size);
+        if (!touches && (numbered.length || (rest.some(isNumber) && !before))) continue;
         found = true;
         if (!best || score > best.score) best = { score, city: city.c.name, street: city.c.streets[key][0], num };
       }
     if (!found) {   // unknown street: hand the words before the number to the locator, which suggests
-      const at = rest.findIndex(isNumber);
-      const street = rest.slice(0, at < 0 ? rest.length : at).join(" ");
+      const at = numbered.length ? numbered[0] : rest.findIndex(isNumber);
+      let from = at < 0 ? rest.length : at;
+      const own = from && piece[from - 1];   // the piece just before the number
+      while (from && piece[from - 1] === own) from--;
+      const street = rest.slice(from, at < 0 ? rest.length : at).join(" ");
       const village = !Object.keys(city.c.streets).some(Boolean);
       if (!best || base > best.score) best = { score: base, city: city.c.name, street: village ? "" : street, num: at < 0 ? "" : rest[at] };
     }
@@ -234,7 +248,8 @@ function renderRoute() {
     const card = document.createElement("div");
     card.className = `stop ${s.done ? "done" : s.kind}`;
     const title = document.createElement("b");
-    title.textContent = `${s.done ? "✓" : s.point ? ++number + "." : "✗"} ${s.city ? addressText(s.street, s.num, s.city) : s.text}`;
+    const known = s.city && (s.point || s.choose);   // not located: show the line as it was written
+    title.textContent = `${s.done ? "✓" : s.point ? ++number + "." : "✗"} ${known ? addressText(s.street, s.num, s.city) : s.text}`;
     const info = document.createElement("small");
     info.textContent = `${s.label}\nבמקור: ${s.text}`;
     card.append(title, info);
@@ -278,19 +293,61 @@ $("sort").onclick = () => sortRoute(false);
 $("resort").onclick = () => sortRoute(true);
 $("clear").onclick = async () => {
   if (!confirm("למחוק את כל הרשימה?")) return;
-  route.stops = []; route.draft = ""; route.total = null; route.home = null; $("list").value = "";
+  route.stops = []; route.draft = ""; route.total = null; route.home = null; $("list").value = ""; $("columns").textContent = "";
   await saveRoute(); renderRoute(); message("");
 };
 $("list").oninput = () => { route.draft = $("list").value; saveRoute(); };
+// A table file: show which columns were taken, and let them be changed. The choice is remembered.
+function showColumns(rows, map) {
+  const box = $("columns");
+  box.textContent = "";
+  const titles = map.head < 0 ? [] : rows[map.head];
+  const example = rows[map.head + 1] || [];
+  const width = Math.max(...rows.slice(0, 60).map(r => r.length));
+  const fill = () => {
+    const lines = linesFrom(rows, map);
+    $("list").value = lines.join("\n");
+    $("list").oninput();
+    message(`${lines.length} שורות. בדוק שהעמודות נכונות ושהשורות נראות כמו כתובות, ואז לחץ ״אתר את הכתובות״.`);
+  };
+  for (const [key, text] of [["street", "עמודת רחוב או כתובת"], ["num", "עמודת מספר בית (אם נפרד)"], ["city", "עמודת יישוב (אם נפרד)"]]) {
+    const label = document.createElement("label"), select = document.createElement("select");
+    select.dataset.column = key;
+    select.append(new Option("— אין —", -1));
+    for (let i = 0; i < width; i++)
+      select.append(new Option(`${titles[i] || "עמודה " + (i + 1)}${example[i] ? " (" + example[i].slice(0, 25) + ")" : ""}`, i));
+    select.value = map[key];
+    select.onchange = () => {
+      map[key] = +select.value;
+      route.columns = { ...route.columns, [titles.join("|") || width]: { ...map } };
+      fill();
+    };
+    label.append(text, select);
+    box.append(label);
+  }
+  fill();
+}
+
 $("file").onchange = async e => {
   const file = e.target.files[0];
   if (!file) return;
+  $("columns").textContent = "";
   message("קורא את הקובץ…");
   try {
-    const { lines, note } = await readAddressFile(file);
-    $("list").value = lines.join("\n");
-    $("list").oninput();
-    message(`נקראו ${lines.length} שורות.${note ? " " + note : ""} עבור עליהן ולחץ ״אתר את הכתובות״.`);
+    if (!core) throw new Error("קודם הורד את המאגר.");
+    const { lines, rows, note } = await readAddressFile(file);
+    if (rows) {
+      if (!rows.length) throw new Error("הקובץ ריק.");
+      let map = guessColumns(rows, $("defcity").value);
+      const titles = map.head < 0 ? [] : rows[map.head];
+      map = { ...map, ...(route.columns || {})[titles.join("|") || Math.max(...rows.slice(0, 60).map(r => r.length))] };
+      showColumns(rows, map);
+      if (note) message($("routeMsg").textContent + " " + note);
+    } else {
+      $("list").value = lines.join("\n");
+      $("list").oninput();
+      message(`נקראו ${lines.length} שורות.${note ? " " + note : ""} עבור עליהן ולחץ ״אתר את הכתובות״.`);
+    }
   } catch (err) { message("לא הצלחתי לקרוא את הקובץ: " + err.message); }
   e.target.value = "";
 };
