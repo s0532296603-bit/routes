@@ -1,35 +1,36 @@
-import json, gzip, math, collections, urllib.request
+import json, gzip, math, collections, urllib.request, re
 B="https://s0532296603-bit.github.io/routes/db/"
 def load(f):
     d=urllib.request.urlopen(B+f,timeout=120).read()
     if d[:2]==b"\x1f\x8b": d=gzip.decompress(d)
     return json.loads(d)
-def m(p,q): return math.hypot((p[0]-q[0])*111000,(p[1]-q[1])*94500)
-def clusters(pts, gap):
-    left=set(range(len(pts))); out=[]
+core=load("core.gz"); print("INFO version",core["version"])
+def two(st):
+    left=[(int(re.match(r"\d+",h).group()),p) for h,p in st.items() if re.match(r"\d+",h) and int(re.match(r"\d+",h).group())]
+    near=lambda p,q: math.hypot((p[0]-q[0])*111000,(p[1]-q[1])*94500)<=500
+    R=[]
     while left:
-        st=[left.pop()]; comp=[]
-        while st:
-            i=st.pop(); comp.append(i)
-            near=[j for j in left if m(pts[i],pts[j])<=gap]
-            for j in near: left.discard(j)
-            st+=near
-        out.append(comp)
-    return sorted(out,key=len,reverse=True)
-core=load("core.gz"); cities={c["name"]:c for c in core["cities"]}
-
-cache={}
-for city,street in json.load(open("suspects.json")):
-    c=cities.get(city)
-    k=next((k for k,v in c["streets"].items() if v[0]==street),None) if c else None
-    if k is None or not c["houses"]: print("INFO MISSING",city,street, c and [v[0] for v in c["streets"].values() if street[:3] in v[0]][:4]); continue
-    H=cache.get(city) or cache.setdefault(city,load(c["houses"]))
-    v=H.get(k,{}); n=list(v); P=list(v.values()); cl=clusters(P,500)
-    if len(cl[0])/len(P)>=0.8: continue
-    out=[]
-    for comp in cl[:3]:
-        nums=sorted(int(n[i]) for i in comp if n[i].isdigit())
-        fl=collections.Counter(P[i][2] if len(P[i])>2 else 0 for i in comp)
-        mid=[round(sum(P[i][j] for i in comp)/len(comp),4) for j in (0,1)]
-        out.append("n=%d nums=%s-%s f=%s @%s"%(len(comp),nums[:1],nums[-1:],dict(fl),mid))
-    print("INFO SPLIT",city,"|",street,"|",len(cl),"|"," ; ".join(out))
+        a=[left.pop()]; i=0
+        while i<len(a):
+            for j in range(len(left)-1,-1,-1):
+                if near(a[i][1],left[j][1]): a.append(left.pop(j))
+            i+=1
+        if len(a)>=3: R.append((min(x[0] for x in a),max(x[0] for x in a)))
+    return any(a[0]<=b[1] and b[0]<=a[1] for i,a in enumerate(R) for b in R[i+1:])
+C=collections.Counter(); ex=[]
+for c in core["cities"]:
+    if not c["houses"]: continue
+    H=load(c["houses"])
+    for k,st in H.items():
+        if not k: continue
+        C["streets"]+=1
+        if two(st): C["two_areas"]+=1
+        for h in st:
+            C["keys"]+=1
+            if not h.isdigit():
+                C["nondigit"]+=1
+                if re.search(r"[א-ת]{2,}.*\d",h): C["name_in_number"]+=1
+                if len(ex)<15 and C["nondigit"]%500==1: ex.append((c["name"],k,h))
+    for city,st,n in [("תל אביב - יפו","בובר שלמה","34"),("תל אביב - יפו","שלמה המלך","93"),("חולון","סאלד הנריטה","38"),("חולון","הנרייטה סאלד","38"),("אזור","השבעה","9")]:
+        if c["name"]==city: print("INFO",city,st,n,H.get(st,{}).get(n), "keys:",[x for x in H if st.split()[0][:3] in x][:5])
+print("INFO",dict(C)); print("INFO",ex)
