@@ -1,36 +1,60 @@
-import json, gzip, urllib.request, math, subprocess, sys, osmium
-B="https://s0532296603-bit.github.io/routes/db/"
+import json, gzip, urllib.request, math, subprocess, collections, osmium
+import build_db as B
+U="https://s0532296603-bit.github.io/routes/db/"
 def load(f):
-    d=urllib.request.urlopen(B+f,timeout=120).read()
+    d=urllib.request.urlopen(U+f,timeout=120).read()
     if d[:2]==b"\x1f\x8b": d=gzip.decompress(d)
     return json.loads(d)
-core=load("core.gz"); pts={}
-for name,st in [("אפרת","הזורעים"),("גבעון החדשה","השקמה")]:
-    c=next(c for c in core["cities"] if c["name"]==name)
-    H=load(c["houses"])
-    keys=[k for k in c["streets"] if st in k or st[1:] in k]
-    for k in keys:
-        v=H.get(k,{}); print("INFO DB",name,"|",k,c["streets"][k],len(v))
-        for n in sorted(v,key=lambda n:(len(n),n)): print("INFO   ",n,v[n])
-        pts.update({(name,n):p for n,p in v.items()})
-try:
-    import muni
-    L=next(l for l in muni.LAYERS if l[0]=="binyamin")
-    for r in muni.read_layer(*L):
-        if "השקמה" in r[1] and "גבעון" in r[0]: print("INFO MUNI",r[:5])
-except Exception as e: print("INFO muni failed",e)
 subprocess.run("curl -fsL --retry 3 -o /tmp/i.pbf https://download.geofabrik.de/asia/israel-and-palestine-latest.osm.pbf || curl -fsL --retry 3 -o /tmp/i.pbf https://download.openstreetmap.fr/extracts/asia/israel_and_palestine-latest.osm.pbf",shell=True,check=True)
-def near(la,lo): return (31.64<la<31.70 and 35.13<lo<35.18) or (31.835<la<31.865 and 35.14<lo<35.18)
+lines=[]; bounds=[]; places=[]
 class H(osmium.SimpleHandler):
-    def show(s,kind,o,la,lo):
-        t=dict(o.tags)
-        if ("הזורעים" in t.get("addr:street","")+t.get("name","")) or ("השקמה" in t.get("addr:street","")+t.get("name","")):
-            print("INFO OSM",kind,o.id,round(la,5),round(lo,5),o.timestamp.date(),{k:v for k,v in t.items() if k.startswith(("addr","building","source","name","highway"))})
     def node(s,n):
-        if "addr:housenumber" in n.tags and near(n.location.lat,n.location.lon): s.show("node",n,n.location.lat,n.location.lon)
+        t=n.tags
+        if t.get("place") in ("city","town","village","hamlet") and (t.get("name:he") or t.get("name")): places.append([t.get("name:he") or t.get("name"),n.location.lat,n.location.lon,t.get("place")])
     def way(s,w):
-        p=[(x.location.lat,x.location.lon) for x in w.nodes if x.location.valid()]
-        if p and near(*p[len(p)//2]) and ("addr:housenumber" in w.tags or "highway" in w.tags or "addr:interpolation" in w.tags):
-            s.show("way",w,sum(a for a,b in p)/len(p),sum(b for a,b in p)/len(p))
-            if "addr:interpolation" in w.tags: print("INFO INTERP",w.id,dict(w.tags),p[:3])
+        name=w.tags.get("name:he") or w.tags.get("name")
+        if "highway" in w.tags and name:
+            p=[(x.location.lat,x.location.lon) for x in w.nodes if x.location.valid()]
+            if p: lines.append((name,p))
+    def area(s,a):
+        t=a.tags; n=t.get("name:he") or t.get("name")
+        if t.get("boundary")=="administrative" and t.get("admin_level")=="8" and n:
+            r=[[(x.lat,x.lon) for x in o] for o in a.outer_rings()]
+            if r: bounds.append([n,r+[[(x.lat,x.lon) for x in i] for o in a.outer_rings() for i in a.inner_rings(o)]])
 H().apply_file("/tmp/i.pbf",locations=True)
+loc=B.Locator({"boundaries":bounds,"places":places})
+core=load("core.gz"); cities={c["key"]:c for c in core["cities"]}
+G=collections.defaultdict(list)
+for name,p in lines:
+    owner,_=loc.find(*p[len(p)//2])
+    if not owner: continue
+    ck=B.norm(B.fix_name(owner)); c=cities.get(ck)
+    if not c: continue
+    k=B.norm(name)
+    if k not in c["streets"]:
+        k=c["alias"].get(k) or next((x for x in [ [s for s in c["streets"] if B.loose(s)==B.loose(k)] ] if len(x)==1),[None])[0]
+    if k: G[ck,k]+=list(zip(p,p[1:])) or [(p[0],p[0])]
+def dist(q,segs):
+    best=1e9
+    for a,b in segs:
+        ax,ay=(a[1]-q[1])*94500,(a[0]-q[0])*111000; bx,by=(b[1]-q[1])*94500,(b[0]-q[0])*111000
+        dx,dy=bx-ax,by-ay; L=dx*dx+dy*dy
+        t=max(0,min(1,-(ax*dx+ay*dy)/L)) if L else 0
+        best=min(best,math.hypot(ax+t*dx,ay+t*dy))
+    return best
+C=collections.Counter(); ex=[]
+for ck,c in cities.items():
+    if not c["houses"]: continue
+    for k,st in load(c["houses"]).items():
+        segs=G.get((ck,k))
+        if not segs or not st: continue
+        d={h:dist(p,segs) for h,p in st.items()}
+        C["streets"]+=1; C["houses"]+=len(d)
+        for t in (150,200,250,400):
+            C["h>%d"%t]+=sum(v>t for v in d.values())
+            if min(d.values())>t:
+                C["all>%d streets"%t]+=1; C["all>%d houses"%t]+=len(d)
+        if (min(d.values())>200 and len(d)>=3 and C["ex"]<25): C["ex"]+=1; ex.append((c["name"],k,len(d),round(min(d.values())),round(max(d.values()))))
+        if (c["name"],k) in (("אפרת","הזורעים"),("גבעון החדשה","מבוא השקמה"),("גבעון החדשה","השקמה")): print("INFO TARGET",c["name"],k,{h:round(v) for h,v in d.items()})
+print("INFO",dict(C))
+for e in ex: print("INFO ex",e)
