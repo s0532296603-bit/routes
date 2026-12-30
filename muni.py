@@ -1,5 +1,5 @@
 """Municipal address point layers (public ArcGIS services). No explicit license is published for most."""
-import json, re, urllib.request, urllib.parse
+import json, re, time, concurrent.futures, urllib.request, urllib.parse
 
 A = "https://services%s.arcgis.com/%s/arcgis/rest/services/%s"
 # (label, layer URL, city or city field, street field, number fields)   street None: "street number" text
@@ -35,31 +35,34 @@ def parse(label, city, street_field, number_fields, feature):
     if city and street and re.match(r"^[1-9]\d*", num) and lat and lon and 29 < lat < 34 and 34 < lon < 36:
         return [city, street, num, lat, lon, label]
 
-def query(url, offset):
-    q = urllib.parse.urlencode({"where": "1=1", "outFields": "*", "outSR": 4326, "f": "json",
-                                "resultOffset": offset, "resultRecordCount": 1000})
-    r = urllib.request.Request(url + "/query?" + q, headers={"User-Agent": "routes-address-build"})
-    d = json.load(urllib.request.urlopen(r, timeout=120))
+def query(url, **params):
+    body = urllib.parse.urlencode({**params, "f": "json"}).encode()   # POST: long id lists
+    r = urllib.request.Request(url + "/query", data=body, headers={"User-Agent": "routes-address-build"})
+    d = json.load(urllib.request.urlopen(r, timeout=60))
     if "error" in d: raise RuntimeError(d["error"])
     return d
 
 def read_layer(label, url, city, street, numbers):
-    out, offset = {}, 0
-    while True:
-        d = query(url, offset)
-        features = d.get("features") or []
-        for f in features:
+    """Fetch by object id: works on servers without paging, and cannot loop."""
+    deadline = time.time() + 300
+    ids = sorted(query(url, where="1=1", returnIdsOnly="true").get("objectIds") or [])
+    out = {}
+    for i in range(0, len(ids), 500):
+        if time.time() > deadline: raise RuntimeError("time limit")   # no partial layers
+        d = query(url, objectIds=",".join(map(str, ids[i:i+500])), outFields="*", outSR=4326)
+        for f in d.get("features") or []:
             row = parse(label, city, street, numbers, f)
             if row: out.setdefault(tuple(row[:3]), row)
-        offset += len(features)
-        if not features or not d.get("exceededTransferLimit"): return list(out.values())
+    return list(out.values())
 
 def read_all():
     rows = []
-    for layer in LAYERS:
-        try:
-            got = read_layer(*layer)
-            print("MUNI", layer[0], len(got)); rows += got
-        except Exception as e:
-            print("WARNING: municipal layer failed:", layer[0], str(e)[:200])
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        jobs = [(layer[0], pool.submit(read_layer, *layer)) for layer in LAYERS]
+        for label, job in jobs:
+            try:
+                got = job.result()
+                print("MUNI", label, len(got), flush=True); rows += got
+            except Exception as e:
+                print("WARNING: municipal layer failed:", label, str(e)[:200], flush=True)
     return rows
