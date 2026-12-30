@@ -53,7 +53,7 @@ async function download() {
     }
     await put("manifest", m);   // written last: a partial download never replaces a full one
     const keys = await store("readonly", s => s.getAllKeys());
-    for (const k of keys) if (k !== "manifest" && !k.startsWith(m.version + "/")) await store("readwrite", s => s.delete(k));
+    for (const k of keys) if (k !== "manifest" && k !== "fixes" && !k.startsWith(m.version + "/")) await store("readwrite", s => s.delete(k));
     await refresh();
     $("out").textContent = `ההורדה נמשכה ${((performance.now() - started) / 1000).toFixed(1)} שניות.`;
   } catch (e) {
@@ -63,7 +63,7 @@ async function download() {
 }
 
 // Navigation by address text uses the navigation app's own data; "by point" uses ours.
-function navLinks(city, point) {
+function navLinks(city, point, fixed) {
   const address = [[$("street").value.trim(), $("num").value.trim()].filter(Boolean).join(" "), city].filter(Boolean).join(", ");
   const q = encodeURIComponent(address);
   const links = [["ניווט ב־Waze לפי הכתובת", `https://waze.com/ul?q=${q}&navigate=yes`],
@@ -73,6 +73,7 @@ function navLinks(city, point) {
     links.push(["Waze לנקודה שלנו", `https://waze.com/ul?ll=${ll}&navigate=yes`],
                ["Google Maps לנקודה שלנו", `https://www.google.com/maps/dir/?api=1&destination=${ll}&travelmode=driving`]);
   }
+  if (fixed) links.push(...links.splice(0, 2));   // a manual fix beats the text search
   for (const [text, url] of links) {
     const a = document.createElement("a");
     a.className = url.includes("ll=") || /destination=-?\d+\.\d+,/.test(url) ? "nav second" : "nav";
@@ -83,6 +84,7 @@ function navLinks(city, point) {
 
 function choices(text, names, field) {
   $("nav").textContent = "";
+  $("fix").textContent = "";
   $("out").textContent = text;
   for (const name of names.slice(0, 12)) {
     const btn = document.createElement("button");
@@ -97,10 +99,19 @@ async function lookup() {
   const t = performance.now();
   let note = "";
   $("nav").textContent = "";
+  $("fix").textContent = "";
+  const fixes = await loadFixes();
   let found = null;   // the located locality
+  let street_ = norm($("street").value);   // resolved street, for the fix key
   const say = (s, point) => {
+    const number = $("num").value.trim();
+    const key = [found ? found.key : norm($("city").value), street_, number].join("|");
+    const fix = fixes[key];
+    if (fix) { s = `מדויק — תוקן ידנית: ${fix.join(", ")}`; point = fix; }
     $("out").textContent = note + s + `\nזמן: ${(performance.now() - t).toFixed(0)} אלפיות שנייה`;
-    if ($("city").value.trim()) navLinks(found ? found.name : $("city").value.trim(), point);
+    if (!$("city").value.trim()) return;
+    navLinks(found ? found.name : $("city").value.trim(), point, !!fix);
+    fixPanel(key, fix);
   };
 
   const cq = norm($("city").value);
@@ -129,6 +140,7 @@ async function lookup() {
     }
   }
 
+  street_ = sk;
   const num = $("num").value.trim();
   const version = (await get("manifest")).version;
   const houses = c.houses ? await unpack(await get(version + "/" + c.houses)) : {};
@@ -138,7 +150,7 @@ async function lookup() {
   if (street[num]) return say(`${labels[street[num][2] || 0]}: ${where(street[num])}`, street[num]);
   const signature = k => loose(k).split(" ").sort().join(" ");
   const twins = sk ? Object.keys(c.streets).filter(k => k !== sk && signature(k) === signature(sk) && (houses[k] || {})[num]) : [];
-  if (twins.length) return choices("המספר קיים ברחוב בשם דומה. לאיזה התכוונת?", twins.map(k => c.streets[k][0]), "street");
+  if (twins.length && !fixes[[c.key, sk, num].join("|")]) return choices("המספר קיים ברחוב בשם דומה. לאיזה התכוונת?", twins.map(k => c.streets[k][0]), "street");
   const n = parseInt(num, 10);
   if (sk && n) {
     const known = Object.keys(street).filter(h => street[h][2] !== 2).map(h => [h, parseInt(h, 10)]).filter(h => h[1]);
@@ -153,4 +165,6 @@ async function lookup() {
 $("dl").onclick = download;
 $("go").onclick = lookup;
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+$("export").onclick = exportFixes;
+$("import").onchange = e => e.target.files[0] && importFixes(e.target.files[0]);
 refresh().catch(e => $("status").textContent = "המאגר פגום, הורד מחדש. " + e.message);

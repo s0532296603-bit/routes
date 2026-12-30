@@ -11,6 +11,7 @@
 body{font-family:system-ui,sans-serif;margin:0;padding:16px;max-width:560px;margin-inline:auto;font-size:17px}
 input,button{font:inherit;width:100%;box-sizing:border-box;padding:12px;margin:4px 0;border-radius:8px;border:1px solid #888}
 button{background:#1557b0;color:#fff;border:0}
+button.second{background:#fff;color:#1557b0;border:1px solid #1557b0}
 #out{white-space:pre-wrap;padding:8px 0}
 .nav{display:block;text-align:center;text-decoration:none;background:#1557b0;color:#fff;padding:14px;margin:6px 0;border-radius:8px}
 .nav.second{background:#fff;color:#1557b0;border:1px solid #1557b0}
@@ -29,7 +30,13 @@ button{background:#1557b0;color:#fff;border:0}
 <button id="go">אתר</button>
 <div id="out"></div>
 <div id="nav"></div>
+<div id="fix"></div>
+<details><summary>גיבוי התיקונים</summary>
+<button id="export">שמור תיקונים לקובץ</button>
+<label>טעינה מקובץ <input type="file" id="import" accept=".json,application/json"></label>
+<p id="backup"></p></details>
 <p><small>נתוני מפה: © תורמי OpenStreetMap, רישיון ODbL. רחובות: data.gov.il. כתובות: "רשימת כתובות בישראל עם קואורדינטות", התמנון – מידע ציבורי לכל, odata.org.il, רישיון CC BY (עובדה: המרה וסינון). כתובות נוספות: שכבות GIS פומביות של רשויות מקומיות.</small></p>
+<script src="fixes.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -2,6 +2,7 @@ name: build
 on:
   push: { branches: [main] }
   workflow_dispatch:
+  schedule: [{ cron: "0 1 * * 0" }]   # Sunday, about 03:00-04:00 in Israel
 permissions: { contents: read, pages: write, id-token: write }
 jobs:
   build:
@@ -20,8 +21,18 @@ jobs:
             || get https://download.openstreetmap.fr/extracts/asia/israel_and_palestine-latest.osm.pbf
       - run: |
           mkdir site
-          cp index.html app.js sw.js manifest.webmanifest icon.png site/
+          cp index.html app.js fixes.js sw.js manifest.webmanifest icon.png site/
           python build_db.py /tmp/israel.pbf site
+      - name: Keep the old site if a weekly update lost data
+        if: github.event_name == 'schedule'
+        run: |
+          python - <<'PY'
+          import json, urllib.request
+          new = json.load(open("site/db/manifest.json"))
+          old = json.load(urllib.request.urlopen("https://${{ github.repository_owner }}.github.io/routes/db/manifest.json", timeout=60))
+          if not new["official_loaded"] or new["points"] < 0.97 * old["points"]:
+              raise SystemExit(f"not publishing: {new['points']} points, had {old['points']}")
+          PY
       - uses: actions/upload-pages-artifact@v3
         with: { path: site }
       - id: deploy
