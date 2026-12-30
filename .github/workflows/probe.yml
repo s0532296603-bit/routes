@@ -6,4 +6,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: pip install openpyxl osmium
-      - run: python3 probe.py
+      - run: node ptest.js
