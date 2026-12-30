@@ -63,9 +63,13 @@ async function download() {
   $("dl").disabled = false;
 }
 
+// "97 כניסה ב", "97-ב", "97B" and "97ב" are the same house number.
+const houseKey = h => String(h).replace(/כניסה/g, "").replace(/[\s'"`׳״]/g, "").replace(/[-/](?=[א-תa-z])/gi, "")
+  .replace(/[a-f]$/i, c => "אבגדהו"["abcdef".indexOf(c.toLowerCase())]);
+
 // Navigation by address text uses the navigation app's own data; "by point" uses ours.
 function navLinks(city, point, fixed) {
-  const address = [[$("street").value.trim(), $("num").value.trim()].filter(Boolean).join(" "), city].filter(Boolean).join(", ");
+  const address = [[$("street").value.trim(), houseKey($("num").value)].filter(Boolean).join(" "), city].filter(Boolean).join(", ");
   const q = encodeURIComponent(address);
   const links = [["ניווט ב־Waze לפי הכתובת", `https://waze.com/ul?q=${q}&navigate=yes`],
                  ["ניווט ב־Google Maps לפי הכתובת", `https://www.google.com/maps/dir/?api=1&destination=${q}&travelmode=driving`]];
@@ -87,12 +91,20 @@ function choices(text, names, field) {
   $("nav").textContent = "";
   $("fix").textContent = "";
   $("out").textContent = text;
-  for (const name of names.slice(0, 12)) {
-    const btn = document.createElement("button");
-    btn.textContent = name;
-    btn.onclick = () => { $(field).value = name; lookup(); };
-    $("out").append(btn);
-  }
+  const add = from => {
+    for (const name of names.slice(from, from + 12)) {
+      const btn = document.createElement("button");
+      btn.textContent = name;
+      btn.onclick = () => { $(field).value = name; lookup(); };
+      $("out").append(btn);
+    }
+    if (names.length <= from + 12) return;
+    const more = document.createElement("button");
+    more.textContent = `עוד (${names.length - from - 12})`;
+    more.onclick = () => { more.remove(); add(from + 12); };
+    $("out").append(more);
+  };
+  add(0);
 }
 
 // Two far-apart areas (over 500 m) whose house numbers overlap: probably two streets with one name.
@@ -121,7 +133,7 @@ async function lookup() {
   let split = false;
   let street_ = norm($("street").value);   // resolved street, for the fix key
   const say = (s, point) => {
-    const number = $("num").value.trim();
+    const number = houseKey($("num").value);
     const key = [found ? found.key : norm($("city").value), street_, number].join("|");
     const fix = fixes[key];
     if (fix) { s = `מדויק — תוקן ידנית: ${ltr(fix.join(", "))}`; point = fix; }
@@ -167,16 +179,21 @@ async function lookup() {
   }
 
   street_ = sk;
-  const num = $("num").value.trim();
+  const num = houseKey($("num").value);
   const version = (await get("manifest")).version;
   const houses = c.houses ? await unpack(await get(version + "/" + c.houses)) : {};
   const street = houses[sk] || {};
   split = !!sk && twoAreas(street);
   const where = p => ltr(p.slice(0, 2).join(", "));
-  const labels = ["מדויק", "מדויק לפי רשימת כתובות מ־2024", "לבדיקה — המיקום חשוד (המקורות חלוקים או רחוק מהבתים הסמוכים)"];
-  if (street[num]) return say(`${labels[street[num][2] || 0]}: ${where(street[num])}`, street[num]);
+  const labels = ["מספר הבית נמצא במאגר", "מספר הבית נמצא ברשימת כתובות מ־2024", "לבדיקה — המיקום חשוד (המקורות חלוקים או רחוק מהבתים הסמוכים)"];
+  const written = Object.keys(street).find(h => houseKey(h) === num);
+  const exact = written && street[written];
+  if (exact) return say(`${labels[exact[2] || 0]}: ${where(exact)}`, exact);
+  const building = /^\d+(?=[א-ת]$)/.exec(num);   // entrance not listed: use the building
+  const base = building && street[building[0]];
+  if (base) return say(`כניסה ${num.slice(-1)} לא רשומה בנפרד. מוצג בניין ${building[0]} (${labels[base[2] || 0]}): ${where(base)}`, base);
   const signature = k => loose(k).split(" ").sort().join(" ");
-  const twins = sk ? Object.keys(c.streets).filter(k => k !== sk && signature(k) === signature(sk) && (houses[k] || {})[num]) : [];
+  const twins = sk ? Object.keys(c.streets).filter(k => k !== sk && signature(k) === signature(sk) && Object.keys(houses[k] || {}).some(h => houseKey(h) === num)) : [];
   if (twins.length && !fixes[[c.key, sk, num].join("|")]) return choices("המספר קיים ברחוב בשם דומה. לאיזה התכוונת?", twins.map(k => c.streets[k][0]), "street");
   const n = parseInt(num, 10);
   if (sk && n) {

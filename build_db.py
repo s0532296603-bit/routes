@@ -8,6 +8,9 @@ STREETS_RESOURCE = os.environ.get("STREETS_RESOURCE", "bf185c7f-1a4e-4662-88c5-f
 # Government files with house coordinates: (locality, data.gov.il resource)
 GOV_ADDRESSES = [("באר שבע", "66755b06-bf71-4e4e-989b-e6ee98cffb68")]
 
+# OpenStreetMap house numbers reported as wrong in the field. The street itself stays.
+EXCLUDE = {("אפרת", "הזורעים")}
+
 def loose(key):
     """Street key without type word and leading ה. Keep identical to app.js."""
     k = re.sub(r"^(שדרות|שד|דרך|סמטת|סמטה|סמ|שביל) ", "", key)
@@ -218,7 +221,7 @@ def suspect(pt): return pt[:2] + [SUSPECT]
 def signature(key): return " ".join(sorted(loose(key).split()))
 
 # The same locality under an old or partial name
-CITY_ALIASES = {"נצרת עילית": "נוף הגליל", "בנימינה": "בנימינה-גבעת עדה", "עופרים": "בית אריה",
+CITY_ALIASES = {"נצרת עילית": "נוף הגליל", "יקנעם עילית": "יוקנעם עילית", "בנימינה": "בנימינה-גבעת עדה", "עופרים": "בית אריה",
                 "שהם": "שוהם", "כוכב יאיר": "כוכב יאיר-צור יגאל", "עפרה": "עופרה",
                 "אדם": "גבע בנימין", "מכמש": "מעלה מכמש", "Modiin Ilit": "מודיעין עילית"}
 
@@ -335,6 +338,7 @@ def build(raw, official, out, gov=(), extra=(), synonyms=None):
             owner = tagged
         if not owner: stats["addresses_without_city"] += 1; continue
         if not tagged and not exact: stats["addresses_city_by_distance"] += 1; continue
+        if (owner, sname) in EXCLUDE: stats["excluded_reported"] += 1; continue
         c = city(owner)
         key = street(c, sname) if sname else ""
         c["houses"].setdefault(key, {})[num.strip()] = [round(lat,5), round(lon,5)]
