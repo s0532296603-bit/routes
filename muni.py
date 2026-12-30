@@ -44,7 +44,7 @@ def query(url, **params):
 
 def read_layer(label, url, city, street, numbers):
     """Fetch by object id: works on servers without paging, and cannot loop."""
-    deadline = time.time() + 300
+    deadline = time.time() + 1200
     ids = sorted(query(url, where="1=1", returnIdsOnly="true").get("objectIds") or [])
     out = {}
     for i in range(0, len(ids), 500):
