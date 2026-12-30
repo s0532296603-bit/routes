@@ -6,6 +6,6 @@ def load(f):
     return json.loads(d)
 core=load("core.gz"); print("INFO",core["version"])
 for c in core["cities"]:
-    if "יקנעם" in c["name"]: print("INFO city",c["name"],c.get("aka"),len(c["streets"]))
+    if "קנעם" in c["name"]: print("INFO city",c["name"],c.get("aka"),len(c["streets"]))
     if c["name"]=="אפרת": print("INFO efrat",c["streets"].get("הזורעים"),load(c["houses"]).get("הזורעים"))
     if c["name"]=="גבעון החדשה": print("INFO givon",load(c["houses"]).get("מבוא השקמה",{}).get("1"))
