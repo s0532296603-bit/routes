@@ -20,7 +20,7 @@ try:
         if "השקמה" in r[1] and "גבעון" in r[0]: print("INFO MUNI",r[:5])
 except Exception as e: print("INFO muni failed",e)
 subprocess.run("curl -fsL --retry 3 -o /tmp/i.pbf https://download.geofabrik.de/asia/israel-and-palestine-latest.osm.pbf || curl -fsL --retry 3 -o /tmp/i.pbf https://download.openstreetmap.fr/extracts/asia/israel_and_palestine-latest.osm.pbf",shell=True,check=True)
-def near(la,lo): return (31.645<la<31.675 and 35.13<lo<35.18) or (31.835<la<31.865 and 35.14<lo<35.18)
+def near(la,lo): return (31.64<la<31.70 and 35.13<lo<35.18) or (31.835<la<31.865 and 35.14<lo<35.18)
 class H(osmium.SimpleHandler):
     def show(s,kind,o,la,lo):
         t=dict(o.tags)
