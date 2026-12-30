@@ -15,15 +15,41 @@ button.second{background:#fff;color:#1557b0;border:1px solid #1557b0}
 #out{white-space:pre-wrap;padding:8px 0}
 .nav{display:block;text-align:center;text-decoration:none;background:#1557b0;color:#fff;padding:14px;margin:6px 0;border-radius:8px}
 .nav.second{background:#fff;color:#1557b0;border:1px solid #1557b0}
+textarea,select{font:inherit;width:100%;box-sizing:border-box;padding:12px;margin:4px 0;border-radius:8px;border:1px solid #888}
+.stop{border:1px solid #888;border-inline-start:8px solid #2e7d32;border-radius:8px;padding:10px;margin:10px 0}
+.stop.approx{border-inline-start-color:#e09000}
+.stop.fail{border-inline-start-color:#c62828}
+.stop.done{opacity:.55;border-inline-start-color:#888}
+.stop small{display:block;white-space:pre-wrap;margin:4px 0}
+.stop .nav{padding:10px}
+.row{display:flex;gap:6px}
+.row button{padding:10px 4px}
+button.small{padding:8px}
 </style>
 </head>
 <body>
-<h1>מסלולי הפצה — שלב 1</h1>
+<h1>מסלולי הפצה</h1>
 <p id="status">בודק את המאגר…</p>
 <progress id="bar" max="1" value="0" style="width:100%"></progress>
 <button id="dl">הורד את כל הארץ</button>
 <a href="report.html">דוח כיסוי לפי יישוב</a>
-<h2>בדיקת איתור</h2>
+<h2>המסלול של היום</h2>
+<textarea id="list" rows="6" placeholder="הדבק כאן רשימה מוואטסאפ: כתובת בכל שורה, למשל&#10;הרצל 5, חולון"></textarea>
+<label>או בחר קובץ Excel, PDF, CSV או טקסט <input type="file" id="file" accept=".xlsx,.xlsm,.xls,.csv,.txt,.pdf"></label>
+<input id="defcity" placeholder="יישוב ברירת מחדל (לשורות בלי יישוב)">
+<button id="addList">אתר את הכתובות</button>
+<label>נקודת יציאה<select id="start"><option value="gps">המיקום שלי</option><option value="address">כתובת</option></select></label>
+<input id="startText" placeholder="כתובת יציאה (אם בחרת ״כתובת״)">
+<label>נקודת סיום<select id="end"><option value="last">בעצירה האחרונה</option><option value="start">חזרה לנקודת היציאה</option><option value="address">כתובת אחרת</option></select></label>
+<input id="endText" placeholder="כתובת סיום (אם בחרת ״כתובת אחרת״)">
+<button id="sort">סדר מסלול</button>
+<p id="routeMsg"></p>
+<div id="routeTools" hidden>
+<button id="resort" class="second">סדר מחדש את מה שנשאר, מהמקום שאני בו</button>
+<button id="clear" class="second">נקה את הרשימה</button>
+</div>
+<div id="stops"></div>
+<details id="single"><summary><b>בדיקת כתובת בודדת ותיקון מיקום</b></summary>
 <input id="city" placeholder="יישוב">
 <input id="street" placeholder="רחוב (אפשר להשאיר ריק ביישוב בלי רחובות)">
 <input id="num" placeholder="מספר בית">
@@ -31,12 +57,15 @@ button.second{background:#fff;color:#1557b0;border:1px solid #1557b0}
 <div id="out"></div>
 <div id="nav"></div>
 <div id="fix"></div>
+</details>
 <details><summary>גיבוי התיקונים</summary>
 <button id="export">שמור תיקונים לקובץ</button>
 <label>טעינה מקובץ <input type="file" id="import" accept=".json,application/json"></label>
 <p id="backup"></p></details>
 <p><small>נתוני מפה: © תורמי OpenStreetMap, רישיון ODbL. רחובות: data.gov.il. כתובות: "רשימת כתובות בישראל עם קואורדינטות", התמנון – מידע ציבורי לכל, odata.org.il, רישיון CC BY (עובדה: המרה וסינון). כתובות נוספות: שכבות GIS פומביות של רשויות מקומיות.</small></p>
 <script src="fixes.js"></script>
+<script src="files.js"></script>
 <script src="app.js"></script>
+<script src="route.js"></script>
 </body>
 </html>

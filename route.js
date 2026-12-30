@@ -1,0 +1,297 @@
+"use strict";
+// A list of addresses in, an ordered route out. Everything stays on the phone.
+
+// Common short names. Full names and former names come from the database.
+const SHORT_CITY = { "תל אביב": "תל אביב יפו", "תא": "תל אביב יפו", "פת": "פתח תקוה", "ראשלצ": "ראשון לציון",
+  "ראשון": "ראשון לציון", "בש": "באר שבע", "רג": "רמת גן", "י-ם": "ירושלים", "בב": "בני ברק" };
+
+let cityNames = null, cityNamesFor = null;
+function knownCities() {
+  if (cityNamesFor !== core) {
+    cityNames = new Map(); cityNamesFor = core;
+    for (const c of core.cities) for (const n of c.aka || []) cityNames.set(n, c);
+    for (const c of core.cities) cityNames.set(c.key, c);
+    for (const [short, full] of Object.entries(SHORT_CITY)) {
+      const c = cityNames.get(norm(full)) || core.cities.find(x => x.key.startsWith(norm(full)));
+      if (c && !cityNames.has(norm(short))) cityNames.set(norm(short), c);
+    }
+  }
+  return cityNames;
+}
+
+// Strips what is not part of the address: chat time stamps, phones, apartment and floor, list numbering.
+function cleanLine(line) {
+  return line.replace(/[\u200e\u200f\u2066-\u2069\u202a-\u202e]/g, "")
+    .replace(/^\s*\[?\d{1,2}[./]\d{1,2}[./]\d{2,4},?\s+\d{1,2}:\d{2}(:\d{2})?\]?\s*(-\s*)?([^:]{1,40}:\s*)?/, "")
+    .replace(/(\+972|\b0)[\d\- ]{7,11}\d\b/g, " ")
+    .replace(/(^|[\s,])(דירה|דירת|קומה|מיקוד|ת\.?ד\.?|טלפון|טל[':])\s*\d+/g, "$1 ")
+    .replace(/\b\d{5,}\b/g, " ")
+    .replace(/^\s*\d{1,3}\s*[.)]\s+/, "")
+    .replace(/(\d+)\s*(?:כניסה\s*([א-ו])|[-/]([א-ו])|([א-ו]))(?![א-תa-z0-9])/g, (m, n, a, b, c) => n + (a || b || c))
+    .replace(/(\d+)\/\d+/g, "$1")   // 12/4: house 12, apartment 4
+    .trim();
+}
+
+const isNumber = w => /^\d{1,4}[א-ו]?$/.test(w);
+const strip = k => loose(k).split(" ").map(w => w.length > 2 && w[0] === "ה" ? w.slice(1) : w).sort().join(" ");
+
+function streetForms(c) {
+  if (!c.forms) {
+    c.forms = new Map();
+    const names = [...Object.keys(c.streets).filter(Boolean).map(k => [k, k]), ...Object.entries(c.alias || {})];
+    for (const [form, key] of names) for (const f of [strip(form), loose(form)]) if (!c.forms.has(f)) c.forms.set(f, key);
+    for (const [form, key] of names) c.forms.set(form, key);
+  }
+  return c.forms;
+}
+
+// Returns {city, street, num}; empty strings for what was not recognised.
+function parseAddress(line, defaultCity) {
+  const words = norm(cleanLine(line).replace(/[;:|\t]/g, " ")).split(" ").filter(Boolean)
+    .filter((w, i, all) => !/^(רחוב|רח|כתובת)$/.test(w) && !(/^(מספר|מס|בית)$/.test(w) && isNumber(all[i + 1] || "")));
+  const cities = [], names = knownCities();
+  for (let size = 4; size; size--)
+    for (let i = 0; i + size <= words.length; i++) {
+      const gram = words.slice(i, i + size).join(" ");
+      const c = names.get(gram) || (i && /^[בל]/.test(gram) && size > 1 ? names.get(gram.slice(1)) : null);
+      if (c) cities.push({ c, from: i, to: i + size });
+    }
+  // "תל אביב" inside "תל אביב יפו" is not a second candidate: "יפו" is not a street there.
+  const whole = cities.filter(a => !cities.some(b => b.from <= a.from && b.to >= a.to && b.to - b.from > a.to - a.from));
+  cities.splice(0, cities.length, ...whole);
+  const fallback = names.get(norm(defaultCity || ""));
+  if (fallback) cities.push({ c: fallback, from: -1, to: -1, fallback: true });
+
+  let best = null;
+  for (const city of cities) {
+    const rest = words.filter((w, i) => i < city.from || i >= city.to);
+    const forms = streetForms(city.c);
+    const base = city.fallback ? 0 : 20 + (city.to - city.from) * 2 + city.from / 100 - (isNumber(words[city.to] || "") ? 10 : 0);
+    let found = false;
+    for (let size = Math.min(5, rest.length); size; size--)
+      for (let i = 0; i + size <= rest.length; i++) {
+        const gram = rest.slice(i, i + size).join(" ");
+        const key = forms.get(gram) || forms.get(loose(gram)) || forms.get(strip(gram));
+        if (!key) continue;
+        const after = isNumber(rest[i + size] || ""), before = isNumber(rest[i - 1] || "");
+        const score = base + 30 + size * 3 + (after ? 8 : before ? 4 : 0);
+        const num = after ? rest[i + size] : before ? rest[i - 1] : rest.find(isNumber) || "";
+        found = true;
+        if (!best || score > best.score) best = { score, city: city.c.name, street: city.c.streets[key][0], num };
+      }
+    if (!found) {   // unknown street: hand the words before the number to the locator, which suggests
+      const at = rest.findIndex(isNumber);
+      const street = rest.slice(0, at < 0 ? rest.length : at).join(" ");
+      const village = !Object.keys(city.c.streets).some(Boolean);
+      if (!best || base > best.score) best = { score: base, city: city.c.name, street: village ? "" : street, num: at < 0 ? "" : rest[at] };
+    }
+  }
+  return best ? { city: best.city, street: best.street, num: best.num } : { city: "", street: "", num: "" };
+}
+
+const meters = (a, b) => Math.hypot((a[0] - b[0]) * 111000, (a[1] - b[1]) * 94500);
+
+// Nearest neighbour, then reversing and moving short runs while that shortens the way. Straight lines only.
+function orderPoints(points, start, end) {
+  const left = points.map((p, i) => i), order = [];
+  let at = start || (left.length ? points[left[0]] : null);
+  while (left.length) {
+    let best = 0;
+    for (let i = 1; i < left.length; i++) if (meters(at, points[left[i]]) < meters(at, points[left[best]])) best = i;
+    const [next] = left.splice(best, 1);
+    order.push(next); at = points[next];
+  }
+  const cost = o => {
+    let sum = 0, p = start;
+    for (const i of o) { if (p) sum += meters(p, points[i]); p = points[i]; }
+    return end && p ? sum + meters(p, end) : sum;
+  };
+  let route = order, length = cost(route), better = true;
+  for (let round = 0; better && round < 30; round++) {
+    better = false;
+    const attempt = o => { const l = cost(o); if (l < length - 0.5) { route = o; length = l; better = true; } };
+    for (let i = 0; i < route.length - 1; i++)
+      for (let j = i + 1; j < route.length; j++)
+        attempt([...route.slice(0, i), ...route.slice(i, j + 1).reverse(), ...route.slice(j + 1)]);
+    for (let size = 1; size <= 3; size++)
+      for (let i = 0; i + size <= route.length; i++)
+        for (let j = 0; j <= route.length - size; j++) {
+          if (j === i) continue;
+          const rest = [...route.slice(0, i), ...route.slice(i + size)];
+          attempt([...rest.slice(0, j), ...route.slice(i, i + size), ...rest.slice(j)]);
+        }
+  }
+  return { order: route, length };
+}
+
+/* ---------- screen ---------- */
+
+let route = { stops: [], city: "", start: "gps", startText: "", end: "last", endText: "", total: null };
+const saveRoute = () => put("route", route);
+
+async function resolveStop(stop, fixes) {
+  const r = await locate(stop.city, stop.street, stop.num, fixes);
+  stop.choose = r.choose ? { text: r.choose, names: r.names, field: r.field } : null;
+  stop.kind = r.choose ? "fail" : r.kind;
+  stop.label = r.choose ? r.choose : r.label;
+  stop.point = r.choose ? null : r.point || null;
+  stop.fixed = !!r.fix;
+}
+
+async function parseStop(stop, fixes) {
+  Object.assign(stop, parseAddress(stop.text, route.city));
+  if (!stop.city) Object.assign(stop, { kind: "fail", label: "לא זוהה יישוב. הוסף אותו לשורה, או כתוב יישוב ברירת מחדל.", point: null, choose: null });
+  else await resolveStop(stop, fixes);
+}
+
+async function loadRoute() {
+  route = { ...route, ...(await get("route")) };
+  $("list").value = route.draft || "";
+  $("defcity").value = route.city;
+  $("start").value = route.start; $("startText").value = route.startText;
+  $("end").value = route.end; $("endText").value = route.endText;
+  await refreshRoute();
+}
+
+async function refreshRoute() {
+  if (!core) return;
+  const fixes = await loadFixes();
+  for (const s of route.stops) if (s.city) await resolveStop(s, fixes);
+  await saveRoute();
+  renderRoute();
+}
+
+async function addList() {
+  if (!core) return message("קודם הורד את המאגר.");
+  const all = $("list").value.split("\n").map(l => l.trim()).filter(Boolean);
+  // chat chatter: no digit and no locality name in the line
+  const lines = all.filter(l => /[א-ת]/.test(cleanLine(l)) && (/\d/.test(cleanLine(l)) || parseAddress(l, "").city));
+  if (!lines.length) return message("הרשימה ריקה.");
+  if (route.stops.length && !confirm("להחליף את הרשימה הקיימת? סימוני ״נמסר״ יימחקו.")) return;
+  route.city = $("defcity").value.trim();
+  const fixes = await loadFixes();
+  route.stops = [];
+  route.total = null;
+  for (const [i, text] of lines.entries()) {
+    const stop = { id: Date.now() + i, text, done: false };
+    await parseStop(stop, fixes);
+    route.stops.push(stop);
+  }
+  await saveRoute();
+  renderRoute();
+  const bad = route.stops.filter(s => !s.point).length;
+  const skipped = all.length - lines.length;
+  message(`${route.stops.length} כתובות. ${bad ? bad + " לא אותרו, בדוק אותן לפני הסידור." : "כולן אותרו."}` +
+          (skipped ? ` ${skipped} שורות בלי מספר ובלי יישוב דולגו.` : ""));
+}
+
+const message = text => { $("routeMsg").textContent = text; };
+
+const myLocation = () => new Promise((ok, no) => navigator.geolocation.getCurrentPosition(
+  p => ok([p.coords.latitude, p.coords.longitude]), () => no(new Error("לא התקבל מיקום. אשר גישה למיקום, או בחר ״כתובת״.")),
+  { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }));
+
+// A typed start or end: coordinates, a map link, or an address.
+async function pointOf(text, what) {
+  if (!text.trim()) throw new Error(`חסרה כתובת ${what}.`);
+  const link = parseLocation(text);
+  if (link.point) return link.point;
+  const a = parseAddress(text, route.city);
+  if (!a.city) throw new Error(`לא זוהה יישוב בכתובת ${what}.`);
+  const r = await locate(a.city, a.street, a.num, await loadFixes());
+  if (r.choose || !r.point) throw new Error(`כתובת ${what} לא אותרה.`);
+  return r.point;
+}
+
+async function sortRoute(fromHere) {
+  route.start = $("start").value; route.startText = $("startText").value;
+  route.end = $("end").value; route.endText = $("endText").value;
+  try {
+    message("מסדר…");
+    const start = fromHere || route.start === "gps" ? await myLocation() : await pointOf(route.startText, "ההתחלה");
+    const end = route.end === "start" ? (route.start === "gps" ? (route.home || start) : await pointOf(route.startText, "ההתחלה"))
+      : route.end === "address" ? await pointOf(route.endText, "הסיום") : null;
+    if (!fromHere && route.start === "gps") route.home = start;
+    const done = route.stops.filter(s => s.done);
+    const open = route.stops.filter(s => !s.done && s.point), lost = route.stops.filter(s => !s.done && !s.point);
+    if (!open.length) return message("אין עצירות מאותרות לסידור.");
+    const best = orderPoints(open.map(s => s.point), start, end);
+    route.stops = [...done, ...best.order.map(i => open[i]), ...lost];
+    route.total = best.length;
+    await saveRoute();
+    renderRoute();
+    message(`${open.length} עצירות סודרו, כ־${(best.length / 1000).toFixed(1)} ק״מ בקו אווירי (המרחק בכביש ארוך יותר).` +
+            (lost.length ? ` שים לב: ${lost.length} כתובות לא אותרו ואינן בסדר. הן בסוף הרשימה.` : ""));
+  } catch (e) { message(e.message); }
+}
+
+function renderRoute() {
+  const box = $("stops");
+  box.textContent = "";
+  $("routeTools").hidden = !route.stops.length;
+  let number = 0;
+  route.stops.forEach((s, i) => {
+    const card = document.createElement("div");
+    card.className = `stop ${s.done ? "done" : s.kind}`;
+    const title = document.createElement("b");
+    title.textContent = `${s.done ? "✓" : s.point ? ++number + "." : "✗"} ${s.city ? addressText(s.street, s.num, s.city) : s.text}`;
+    const info = document.createElement("small");
+    info.textContent = `${s.label}\nבמקור: ${s.text}`;
+    card.append(title, info);
+    const change = async fn => { fn(); await saveRoute(); renderRoute(); };
+    if (!s.done && s.choose)
+      for (const name of s.choose.names.slice(0, 8))
+        card.append(button(name, async () => {
+          s[s.choose.field] = name;
+          await resolveStop(s, await loadFixes());
+          await change(() => {});
+        }, "second small"));
+    if (!s.done && s.city) navLinks(card, addressText(s.street, s.num, s.city), s.point, s.fixed);
+    const row = document.createElement("div");
+    row.className = "row";
+    row.append(button(s.done ? "בטל נמסר" : "נמסר", () => change(() => { s.done = !s.done; })));
+    if (!s.done) {
+      const move = d => change(() => route.stops.splice(i + d, 0, ...route.stops.splice(i, 1)));
+      row.append(button("▲", () => i && move(-1), "second"), button("▼", () => i < route.stops.length - 1 && move(1), "second"),
+        button("ערוך", async () => {
+          const text = prompt("תקן את הכתובת:", s.text);
+          if (!text) return;
+          s.text = text;
+          await parseStop(s, await loadFixes());
+          await change(() => {});
+        }, "second"),
+        button("מיקום", () => {
+          $("single").open = true;
+          $("city").value = s.city || ""; $("street").value = s.street || ""; $("num").value = s.num || "";
+          lookup();
+          $("single").scrollIntoView();
+        }, "second"));
+    }
+    row.append(button("הסר", () => confirm("להסיר את העצירה?") && change(() => route.stops.splice(i, 1)), "second"));
+    card.append(row);
+    box.append(card);
+  });
+}
+
+$("addList").onclick = addList;
+$("sort").onclick = () => sortRoute(false);
+$("resort").onclick = () => sortRoute(true);
+$("clear").onclick = async () => {
+  if (!confirm("למחוק את כל הרשימה?")) return;
+  route.stops = []; route.draft = ""; route.total = null; route.home = null; $("list").value = "";
+  await saveRoute(); renderRoute(); message("");
+};
+$("list").oninput = () => { route.draft = $("list").value; saveRoute(); };
+$("file").onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  message("קורא את הקובץ…");
+  try {
+    const { lines, note } = await readAddressFile(file);
+    $("list").value = lines.join("\n");
+    $("list").oninput();
+    message(`נקראו ${lines.length} שורות.${note ? " " + note : ""} עבור עליהן ולחץ ״אתר את הכתובות״.`);
+  } catch (err) { message("לא הצלחתי לקרוא את הקובץ: " + err.message); }
+  e.target.value = "";
+};
+if (core) loadRoute();

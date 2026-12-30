@@ -33,8 +33,10 @@ async function refresh() {
   const m = await get("manifest");
   if (!m) { $("status").textContent = "המאגר עוד לא הורד."; return; }
   core = await unpack(await get(m.version + "/core.gz"));
+  houseCache.clear();
   $("status").textContent = `מאגר ${m.version}: ${(m.bytes / 1e6).toFixed(1)}MB, ${m.points.toLocaleString("he")} מספרי בית, ${m.cities.toLocaleString("he")} יישובים.`;
   $("bar").value = 1;
+  if (typeof loadRoute === "function") await loadRoute();
 }
 
 async function download() {
@@ -54,7 +56,7 @@ async function download() {
     }
     await put("manifest", m);   // written last: a partial download never replaces a full one
     const keys = await store("readonly", s => s.getAllKeys());
-    for (const k of keys) if (k !== "manifest" && k !== "fixes" && !k.startsWith(m.version + "/")) await store("readwrite", s => s.delete(k));
+    for (const k of keys) if (!["manifest", "fixes", "route"].includes(k) && !k.startsWith(m.version + "/")) await store("readwrite", s => s.delete(k));
     await refresh();
     $("out").textContent = `ההורדה נמשכה ${((performance.now() - started) / 1000).toFixed(1)} שניות.`;
   } catch (e) {
@@ -68,8 +70,8 @@ const houseKey = h => String(h).replace(/כניסה/g, "").replace(/[\s'"`׳״]/
   .replace(/[a-f]$/i, c => "אבגדהו"["abcdef".indexOf(c.toLowerCase())]);
 
 // Navigation by address text uses the navigation app's own data; "by point" uses ours.
-function navLinks(city, point, fixed) {
-  const address = [[$("street").value.trim(), houseKey($("num").value)].filter(Boolean).join(" "), city].filter(Boolean).join(", ");
+const addressText = (street, num, city) => [[street.trim(), houseKey(num)].filter(Boolean).join(" "), city].filter(Boolean).join(", ");
+function navLinks(box, address, point, fixed) {
   const q = encodeURIComponent(address);
   const links = [["ניווט ב־Waze לפי הכתובת", `https://waze.com/ul?q=${q}&navigate=yes`],
                  ["ניווט ב־Google Maps לפי הכתובת", `https://www.google.com/maps/dir/?api=1&destination=${q}&travelmode=driving`]];
@@ -83,7 +85,7 @@ function navLinks(city, point, fixed) {
     const a = document.createElement("a");
     a.className = url.includes("ll=") || /destination=-?\d+\.\d+,/.test(url) ? "nav second" : "nav";
     a.textContent = text; a.href = url; a.target = "_blank"; a.rel = "noopener";
-    $("nav").append(a);
+    box.append(a);
   }
 }
 
@@ -122,29 +124,29 @@ function twoAreas(street) {
   return ranges.some((a, i) => ranges.slice(i + 1).some(b => a[0] <= b[1] && b[0] <= a[1]));
 }
 
-async function lookup() {
-  if (!core) { $("out").textContent = "קודם הורד את המאגר."; return; }
-  const t = performance.now();
+const houseCache = new Map();
+async function cityHouses(c) {
+  if (!c.houses) return {};
+  const version = (await get("manifest")).version, file = version + "/" + c.houses;
+  if (!houseCache.has(file)) houseCache.set(file, await unpack(await get(file)));
+  return houseCache.get(file);
+}
+
+// The one place that turns (city, street, number) into a point. kind: ok | approx | fail
+async function locate(cityText, streetText, numText, fixes) {
   let note = "";
-  $("nav").textContent = "";
-  $("fix").textContent = "";
-  const fixes = await loadFixes();
   let found = null;   // the located locality
   let split = false;
-  let street_ = norm($("street").value);   // resolved street, for the fix key
-  const say = (s, point) => {
-    const number = houseKey($("num").value);
-    const key = [found ? found.key : norm($("city").value), street_, number].join("|");
+  let street_ = norm(streetText);   // resolved street, for the fix key
+  const say = (s, point, kind = point ? "approx" : "fail") => {
+    const key = [found ? found.key : norm(cityText), street_, houseKey(numText)].join("|");
     const fix = fixes[key];
-    if (fix) { s = `מדויק — תוקן ידנית: ${ltr(fix.join(", "))}`; point = fix; }
-    else if (split) s += "\nשים לב: ברחוב הזה יש שני אזורים מרוחקים עם מספרים חופפים. ודא שכונה לפני הנסיעה.";
-    $("out").textContent = note + s + `\nזמן: ${(performance.now() - t).toFixed(0)} אלפיות שנייה`;
-    if (!$("city").value.trim()) return;
-    navLinks(found ? found.name : $("city").value.trim(), point, !!fix);
-    fixPanel(key, fix);
+    if (fix) { s = `מדויק — תוקן ידנית: ${ltr(fix.join(", "))}`; point = fix; kind = "ok"; }
+    else if (split) { s += "\nשים לב: ברחוב הזה יש שני אזורים מרוחקים עם מספרים חופפים. ודא שכונה לפני הנסיעה."; kind = point ? "approx" : "fail"; }
+    return { text: note + s, label: s, point: point && point.slice(0, 2), kind, key, fix, found, street: street_ };
   };
 
-  const cq = norm($("city").value);
+  const cq = norm(cityText);
   if (!cq) return say("חסר שם יישוב.");
   let c = core.cities.find(x => x.key === cq);
   if (!c) {
@@ -153,13 +155,13 @@ async function lookup() {
   }
   if (!c) {
     const near = core.cities.filter(x => x.key.startsWith(cq + " "));
-    if (near.length > 1) return choices("לאיזה יישוב התכוונת?", near.map(x => x.name), "city");
+    if (near.length > 1) return { choose: "לאיזה יישוב התכוונת?", names: near.map(x => x.name), field: "city" };
     if (!near.length) return say("היישוב לא נמצא.");
     c = near[0]; note += `יישוב: ${c.name}\n`;
   }
 
   found = c;
-  let sk = norm($("street").value);
+  let sk = norm(streetText);
   if (sk && !c.streets[sk]) {
     const alias = c.alias || {};
     const names = [...Object.keys(c.streets).map(k => [k, k]), ...Object.entries(alias)];   // [written form, street]
@@ -173,28 +175,27 @@ async function lookup() {
       let part = same.length ? same : find(f => ` ${f} `.includes(` ${want} `));
       const bones = f => order(f).replace(/[אוי]/g, "");   // "סאלד" ~ "סולד": offered, never chosen for you
       if (!part.length) part = find(f => bones(f) === bones(want));
-      if (part.length) return choices("לאיזה רחוב התכוונת?", part.map(k => c.streets[k][0]), "street");
+      if (part.length) return { choose: "לאיזה רחוב התכוונת?", names: part.map(k => c.streets[k][0]), field: "street", found: c };
       return say(`הרחוב לא נמצא ב${c.name}.`);
     }
   }
 
   street_ = sk;
-  const num = houseKey($("num").value);
-  const version = (await get("manifest")).version;
-  const houses = c.houses ? await unpack(await get(version + "/" + c.houses)) : {};
+  const num = houseKey(numText);
+  const houses = await cityHouses(c);
   const street = houses[sk] || {};
   split = !!sk && twoAreas(street);
   const where = p => ltr(p.slice(0, 2).join(", "));
   const labels = ["מספר הבית נמצא במאגר", "מספר הבית נמצא ברשימת כתובות מ־2024", "לבדיקה — המיקום חשוד (המקורות חלוקים או רחוק מהבתים הסמוכים)"];
   const written = Object.keys(street).find(h => houseKey(h) === num);
   const exact = written && street[written];
-  if (exact) return say(`${labels[exact[2] || 0]}: ${where(exact)}`, exact);
+  if (exact) return say(`${labels[exact[2] || 0]}: ${where(exact)}`, exact, exact[2] === 2 ? "approx" : "ok");
   const building = /^\d+(?=[א-ת]$)/.exec(num);   // entrance not listed: use the building
   const base = building && street[building[0]];
   if (base) return say(`כניסה ${num.slice(-1)} לא רשומה בנפרד. מוצג בניין ${building[0]} (${labels[base[2] || 0]}): ${where(base)}`, base);
   const signature = k => loose(k).split(" ").sort().join(" ");
   const twins = sk ? Object.keys(c.streets).filter(k => k !== sk && signature(k) === signature(sk) && Object.keys(houses[k] || {}).some(h => houseKey(h) === num)) : [];
-  if (twins.length && !fixes[[c.key, sk, num].join("|")]) return choices("המספר קיים ברחוב בשם דומה. לאיזה התכוונת?", twins.map(k => c.streets[k][0]), "street");
+  if (twins.length && !fixes[[c.key, sk, num].join("|")]) return { choose: "המספר קיים ברחוב בשם דומה. לאיזה התכוונת?", names: twins.map(k => c.streets[k][0]), field: "street", found: c };
   const n = parseInt(num, 10);
   if (sk && n) {
     const known = Object.keys(street).filter(h => street[h][2] !== 2).map(h => [h, parseInt(h, 10)]).filter(h => h[1]);
@@ -205,8 +206,23 @@ async function lookup() {
     if (known.length) return say(`מקורב — אין מספר ${num}, מוצג בית ${known[0][0]} באותו רחוב: ${where(street[known[0][0]])}`, street[known[0][0]]);
   }
   const pt = sk ? c.streets[sk][1] : c.center;
-  say(pt ? `מקורב — ${sk ? "אין מספרי בית מתאימים, מוצגת נקודה על הרחוב" : "מרכז היישוב"}: ${ltr(pt.join(", "))}`
+  return say(pt ? `מקורב — ${sk ? "אין מספרי בית מתאימים, מוצגת נקודה על הרחוב" : "מרכז היישוב"}: ${ltr(pt.join(", "))}`
          : "אין במאגר מיקום לכתובת הזו.", pt);
+}
+
+async function lookup() {
+  if (!core) { $("out").textContent = "קודם הורד את המאגר."; return; }
+  const t = performance.now();
+  $("nav").textContent = "";
+  $("fix").textContent = "";
+  const r = await locate($("city").value, $("street").value, $("num").value, await loadFixes());
+  if (r.choose) return choices(r.choose, r.names, r.field);
+  $("out").textContent = r.text + `\nזמן: ${(performance.now() - t).toFixed(0)} אלפיות שנייה`;
+  if (!$("city").value.trim()) return;
+  const address = addressText($("street").value, $("num").value, r.found ? r.found.name : $("city").value.trim());
+  navLinks($("nav"), address, r.point, !!r.fix);
+  fixPanel(r.key, r.fix);
+  if (typeof refreshRoute === "function") await refreshRoute();
 }
 
 $("dl").onclick = download;
