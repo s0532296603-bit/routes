@@ -5,5 +5,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: pip install openpyxl
+      - run: pip install openpyxl osmium
       - run: python3 probe.py
