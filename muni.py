@@ -32,7 +32,8 @@ def parse(label, city, street_field, number_fields, feature):
         street, num = (m.group(1).strip(), m.group(2)) if m else ("", "")
     num = num.replace(" ", "")
     lat, lon = g.get("y"), g.get("x")
-    if city and street and re.match(r"^[1-9]\d*", num) and lat and lon and 29 < lat < 34 and 34 < lon < 36:
+    # number "0" is the municipality's point for the street itself, with no house
+    if city and street and re.match(r"^([1-9]|0$)", num) and lat and lon and 29 < lat < 34 and 34 < lon < 36:
         return [city, street, num, lat, lon, label]
 
 def query(url, **params):

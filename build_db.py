@@ -359,6 +359,8 @@ def build(raw, official, out, gov=(), extra=(), synonyms=None):
         if not c["streets"][key]["pt"]: c["streets"][key]["pt"] = pt
         stats["list_points"] += 1
 
+    street_only = [r for r in gov if r[2] == "0"]   # a point for the street, no house number
+    gov = [r for r in gov if r[2] != "0"]
     sources = collections.defaultdict(list)
     for row in gov: sources[row[5] if len(row) > 5 else "city_file"].append(row[:5])
     for label, rows in sources.items():
@@ -380,6 +382,12 @@ def build(raw, official, out, gov=(), extra=(), synonyms=None):
             c["houses"][key][num] = pt
             if not c["streets"][key]["pt"]: c["streets"][key]["pt"] = pt
             stats["official_points"] += 1
+
+    for name, sname, _, lat, lon, *_ in street_only:   # only fills streets that have no location
+        c = cities.get(norm(fix_name(name)))
+        entry = c and c["streets"].get(skey(c, sname))
+        if entry and not entry["pt"]:
+            entry["pt"] = [round(lat,5), round(lon,5)]; stats["muni_street_points"] += 1
 
     for label, d in compare.items():
         d.sort()

@@ -207,7 +207,7 @@ async function locate(cityText, streetText, numText, fixes) {
   }
   const pt = sk ? c.streets[sk][1] : c.center;
   return say(pt ? `מקורב — ${sk ? "אין מספרי בית מתאימים, מוצגת נקודה על הרחוב" : "מרכז היישוב"}: ${ltr(pt.join(", "))}`
-         : "אין במאגר מיקום לכתובת הזו.", pt);
+         : sk ? "הרחוב קיים ברשימה הרשמית, אבל אין לנו את המיקום שלו. אפשר לנווט לפי הכתובת." : "אין במאגר מיקום לכתובת הזו.", pt);
 }
 
 async function lookup() {
