@@ -90,11 +90,14 @@ async function lookup() {
 
   let sk = norm($("street").value);
   if (sk && !c.streets[sk]) {
-    const keys = Object.keys(c.streets), want = loose(sk);
-    const same = keys.filter(k => loose(k) === want);
+    const alias = c.alias || {};
+    const names = [...Object.keys(c.streets).map(k => [k, k]), ...Object.entries(alias)];   // [written form, street]
+    const find = test => [...new Set(names.filter(([form]) => test(loose(form))).map(n => n[1]))];
+    const want = loose(sk);
+    const same = alias[sk] ? [alias[sk]] : find(f => f === want);
     if (same.length === 1) { sk = same[0]; note += `רחוב: ${c.streets[sk][0]}\n`; }
     else {
-      const part = same.length ? same : keys.filter(k => ` ${loose(k)} `.includes(` ${want} `));
+      const part = same.length ? same : find(f => ` ${f} `.includes(` ${want} `));
       if (part.length) return choices("לאיזה רחוב התכוונת?", part.map(k => c.streets[k][0]), "street");
       return say(`הרחוב לא נמצא ב${c.name}.`);
     }

@@ -3,7 +3,7 @@
 Usage: build_db.py israel.osm.pbf OUTDIR   |   build_db.py --fixture raw.json OUTDIR"""
 import sys, os, re, csv, json, gzip, math, time, html, urllib.request, urllib.parse, collections
 
-STREETS_RESOURCE = os.environ.get("STREETS_RESOURCE", "9ad3862c-8391-4b2f-84a4-2d4c68625f4b")
+STREETS_RESOURCE = os.environ.get("STREETS_RESOURCE", "bf185c7f-1a4e-4662-88c5-fa118a244bda")
 
 # Government files with house coordinates: (locality, data.gov.il resource)
 GOV_ADDRESSES = [("באר שבע", "66755b06-bf71-4e4e-989b-e6ee98cffb68")]
@@ -128,18 +128,15 @@ def read_list(path):
     return out, bad
 
 def read_official():
-    """{locality: [streets]} from data.gov.il"""
-    out, offset = collections.defaultdict(list), 0
-    while True:
-        q = urllib.parse.urlencode({"resource_id": STREETS_RESOURCE, "limit": 32000, "offset": offset})
-        req = urllib.request.Request("https://data.gov.il/api/3/action/datastore_search?" + q,
-                                     headers={"User-Agent": "datagov-external-client"})
-        rows = json.load(urllib.request.urlopen(req, timeout=120))["result"]["records"]
-        if not rows: return dict(out)
-        for r in rows:
-            r = {k.strip(): str(v).strip() for k, v in r.items()}
-            out[r["שם_ישוב"]].append(r["שם_רחוב"])
-        offset += len(rows)
+    """({locality: [official streets]}, {locality: [[synonym, official street]]}) from data.gov.il"""
+    rows = [{k: str(v).strip() for k, v in r.items()} for r in fetch(STREETS_RESOURCE)]
+    names = {(r["city_code"], r["official_code"]): r["street_name"] for r in rows if r["street_name_status"] == "official"}
+    streets, synonyms = collections.defaultdict(list), collections.defaultdict(list)
+    for r in rows:
+        if r["street_name_status"] == "official": streets[r["city_name"]].append(r["street_name"])
+        elif (r["city_code"], r["official_code"]) in names:
+            synonyms[r["city_name"]].append([r["street_name"], names[r["city_code"], r["official_code"]]])
+    return dict(streets), dict(synonyms)
 
 # ---------- locality assignment ----------
 def in_rings(lat, lon, rings):
@@ -180,28 +177,44 @@ class Locator:
         return (best[1], False) if best else (None, False)
 
 # ---------- build ----------
-def build(raw, official, out, gov=(), extra=()):
+def build(raw, official, out, gov=(), extra=(), synonyms=None):
     loc = Locator(raw)
     cities = {}
     def city(name):
         k = norm(name)
         if k not in cities:
-            cities[k] = {"name": name, "official": False, "streets": {}, "hoods": [], "houses": {}, "center": None}
+            cities[k] = {"name": name, "official": False, "streets": {}, "alias": {}, "loose": {}, "hoods": [], "houses": {}, "center": None}
         return cities[k]
     def skey(c, name):
-        """Existing key for this name; merges a spelling variant only if it is the single candidate."""
+        """Existing street for this name: exact, official synonym, or the single loose match."""
         k = norm(name)
         if k in c["streets"]: return k
-        same = [x for x in c["streets"] if loose(x) == loose(k)]
-        return same[0] if len(same) == 1 else k
+        if k in c["alias"]: return c["alias"][k]
+        same = c["loose"].get(loose(k), ())
+        return next(iter(same)) if len(same) == 1 else k
     def street(c, name):
         k = skey(c, name)
-        c["streets"].setdefault(k, {"name": name, "pt": None})
+        if k not in c["streets"]:
+            c["streets"][k] = {"name": name, "pt": None}
+            c["loose"].setdefault(loose(k), set()).add(k)
         return k
+    def official_street(c, name):   # official names are never merged into one another
+        k = norm(name)
+        c["streets"].setdefault(k, {"name": name, "pt": None})
+        c["loose"].setdefault(loose(k), set()).add(k)
     for name, streets in (official or {}).items():
         c = city(name); c["name"], c["official"] = name, True
         for s in streets:
-            if s and norm(s) != norm(name): street(c, s)
+            if s and norm(s) != norm(name): official_street(c, s)
+    for name, pairs in (synonyms or {}).items():
+        c, targets = city(name), collections.defaultdict(set)
+        for alias, target in pairs:
+            if norm(target) in c["streets"]: targets[norm(alias)].add(norm(target))
+        for alias, found in targets.items():
+            if alias not in c["streets"] and len(found) == 1:   # ambiguous synonyms are not guessed
+                t = next(iter(found))
+                c["alias"][alias] = t
+                c["loose"].setdefault(loose(alias), set()).add(t)
     stats = collections.Counter()
     for name, lat, lon, kind in raw["places"]:
         if kind in ("city","town","village","hamlet"):
@@ -274,7 +287,7 @@ def build(raw, official, out, gov=(), extra=()):
         points = sum(len(v) for v in c["houses"].values())
         nstreets = len(c["streets"])
         covered = sum(1 for s in c["streets"] if c["houses"].get(s))
-        entry = {"name": c["name"], "key": k, "center": c["center"], "hoods": c["hoods"],
+        entry = {"name": c["name"], "key": k, "center": c["center"], "hoods": c["hoods"], "alias": c["alias"],
                  "streets": {s: [v["name"], v["pt"]] for s, v in c["streets"].items()}, "houses": None}
         if points:
             entry["houses"] = f"h{i}.gz"; total += write(entry["houses"], c["houses"])
@@ -308,10 +321,10 @@ def main():
     args = sys.argv[1:]
     if args[0] == "--fixture":
         data = json.load(open(args[1], encoding="utf-8"))
-        build(data["raw"], data["official"], args[2], data.get("gov", []), data.get("extra", [])); return
-    try: official = read_official()
+        build(data["raw"], data["official"], args[2], data.get("gov", []), data.get("extra", []), data.get("synonyms")); return
+    try: official, synonyms = read_official()
     except Exception as e:
-        print("WARNING: official street list failed:", e); official = None
+        print("WARNING: official street list failed:", e); official = synonyms = None
     try: gov = read_gov()
     except Exception as e:
         print("WARNING: government address file failed:", e); gov = []
@@ -320,7 +333,7 @@ def main():
     gov += muni.read_all()
     extra, bad = read_list(os.path.join(os.path.dirname(os.path.abspath(__file__)), "addresses_odata.csv.gz"))
     print("LIST", len(extra), dict(bad))
-    m = build(raw, official, args[1], gov, extra)
+    m = build(raw, official, args[1], gov, extra, synonyms)
     print(json.dumps(m["stats"]), m["points"], m["bytes"])
     if m["points"] == 0: sys.exit("no addresses found, refusing to publish")
 
