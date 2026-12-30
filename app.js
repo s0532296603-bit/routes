@@ -108,10 +108,14 @@ async function lookup() {
   const houses = c.houses ? await unpack(await get(version + "/" + c.houses)) : {};
   const street = houses[sk] || {};
   const where = p => p.slice(0, 2).join(", ");
-  if (street[num]) return say(`${street[num][2] ? "מדויק לפי רשימת כתובות מ־2024" : "מדויק"}: ${where(street[num])}`);
+  const labels = ["מדויק", "מדויק לפי רשימת כתובות מ־2024", "לבדיקה — המיקום חשוד (המקורות חלוקים או רחוק מהבתים הסמוכים)"];
+  if (street[num]) return say(`${labels[street[num][2] || 0]}: ${where(street[num])}`);
+  const signature = k => loose(k).split(" ").sort().join(" ");
+  const twins = sk ? Object.keys(c.streets).filter(k => k !== sk && signature(k) === signature(sk) && (houses[k] || {})[num]) : [];
+  if (twins.length) return choices("המספר קיים ברחוב בשם דומה. לאיזה התכוונת?", twins.map(k => c.streets[k][0]), "street");
   const n = parseInt(num, 10);
   if (sk && n) {
-    const known = Object.keys(street).map(h => [h, parseInt(h, 10)]).filter(h => h[1]);
+    const known = Object.keys(street).filter(h => street[h][2] !== 2).map(h => [h, parseInt(h, 10)]).filter(h => h[1]);
     known.sort((x, y) => (Math.abs(x[1] - n) % 2) - (Math.abs(y[1] - n) % 2) || Math.abs(x[1] - n) - Math.abs(y[1] - n));
     if (known.length) return say(`מקורב — אין מספר ${num}, מוצג בית ${known[0][0]} באותו רחוב: ${where(street[known[0][0]])}`);
   }

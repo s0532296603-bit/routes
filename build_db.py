@@ -176,11 +176,60 @@ class Locator:
                     if d <= 2 and (not best or d < best[0]): best = (d, name)
         return (best[1], False) if best else (None, False)
 
+# ---------- quality pass ----------
+# House value: [lat, lon] verified source, [lat, lon, 1] 2024 list, [lat, lon, 2] suspect
+SUSPECT = 2
+def suspect(pt): return pt[:2] + [SUSPECT]
+
+def signature(key): return " ".join(sorted(loose(key).split()))
+
+def fix_name(name):
+    """Some official locality names arrive with reversed parentheses."""
+    name = re.sub(r"\)([^()]*)\(", r"(\1)", name)
+    return {"מושב מרחביה": "מרחביה (מושב)", "קיבוץ מרחביה": "מרחביה (קיבוץ)"}.get(name, name)
+
+def merge_variants(c, official_keys, stats):
+    """Merge spellings of one street only when their shared house numbers agree."""
+    groups = collections.defaultdict(list)
+    for k in c["streets"]: groups[signature(k)].append(k)
+    for keys in groups.values():
+        if len(keys) < 2: continue
+        keys.sort(key=lambda k: (k not in official_keys, -len(c["houses"].get(k, {})), k))
+        main = keys[0]
+        for other in keys[1:]:
+            a, b = c["houses"].get(main, {}), c["houses"].get(other, {})
+            shared = [h for h in a if h in b]
+            far = [h for h in shared if meters(a[h], b[h]) > 200]
+            for h in far:
+                a[h], b[h] = suspect(a[h]), suspect(b[h]); stats["variant_conflicts"] += 1
+            if other in official_keys or far or not shared: continue
+            if any(meters(a[h], b[h]) > 100 for h in shared): continue
+            for h, pt in b.items(): a.setdefault(h, pt)
+            c["houses"].pop(other, None); c["streets"].pop(other)
+            c["alias"][other] = main
+            for alias, target in list(c["alias"].items()):
+                if target == other: c["alias"][alias] = main
+            stats["variants_merged"] += 1
+
+def flag_outliers(c, stats):
+    for key, houses in c["houses"].items():
+        if not key: continue
+        nums = [(int(m.group()), h) for h in houses if (m := re.match(r"\d+", h))]
+        bad = []
+        for n, h in nums:
+            near = [houses[x] for v, x in nums if v != n and abs(v - n) <= 6]
+            if len(near) < 3: continue
+            mid = [sorted(q[i] for q in near)[len(near)//2] for i in (0, 1)]
+            if meters(houses[h], mid) > 500: bad.append(h)
+        for h in bad:   # flagged after the scan, so the result does not depend on order
+            houses[h] = suspect(houses[h]); stats["outliers"] += 1
+
 # ---------- build ----------
 def build(raw, official, out, gov=(), extra=(), synonyms=None):
     loc = Locator(raw)
     cities = {}
     def city(name):
+        name = fix_name(name)
         k = norm(name)
         if k not in cities:
             cities[k] = {"name": name, "official": False, "streets": {}, "alias": {}, "loose": {}, "hoods": [], "houses": {}, "center": None}
@@ -198,12 +247,14 @@ def build(raw, official, out, gov=(), extra=(), synonyms=None):
             c["streets"][k] = {"name": name, "pt": None}
             c["loose"].setdefault(loose(k), set()).add(k)
         return k
+    official_keys = collections.defaultdict(set)
     def official_street(c, name):   # official names are never merged into one another
         k = norm(name)
+        official_keys[norm(c["name"])].add(k)
         c["streets"].setdefault(k, {"name": name, "pt": None})
         c["loose"].setdefault(loose(k), set()).add(k)
     for name, streets in (official or {}).items():
-        c = city(name); c["name"], c["official"] = name, True
+        c = city(name); c["name"], c["official"] = fix_name(name), True
         for s in streets:
             if s and norm(s) != norm(name): official_street(c, s)
     for name, pairs in (synonyms or {}).items():
@@ -248,7 +299,10 @@ def build(raw, official, out, gov=(), extra=(), synonyms=None):
         pt = [round(lat,5), round(lon,5)]
         old = c["houses"].setdefault(key, {}).get(num)
         if old:
-            compare["osm"].append(meters(old, pt)); continue
+            compare["osm"].append(meters(old, pt))
+            if meters(old, pt) > 200:
+                c["houses"][key][num] = suspect(old); stats["source_conflicts"] += 1
+            continue
         c["houses"][key][num] = pt + [1]
         if not c["streets"][key]["pt"]: c["streets"][key]["pt"] = pt
         stats["list_points"] += 1
@@ -258,7 +312,7 @@ def build(raw, official, out, gov=(), extra=(), synonyms=None):
     for label, rows in sources.items():
         d = []
         for name, sname, num, lat, lon in rows:
-            c = cities.get(norm(name))
+            c = cities.get(norm(fix_name(name)))
             old = c and c["houses"].get(skey(c, sname), {}).get(num)
             if old: d.append(meters(old, (lat, lon)))
         if d: compare[label] = d
@@ -268,7 +322,10 @@ def build(raw, official, out, gov=(), extra=(), synonyms=None):
             c = city(name)
             key = street(c, sname)
             pt = [round(lat,5), round(lon,5)]
-            c["houses"].setdefault(key, {})[num] = pt
+            old = c["houses"].setdefault(key, {}).get(num)
+            if old and meters(old, pt) > 200:
+                pt = suspect(pt); stats["source_conflicts"] += 1
+            c["houses"][key][num] = pt
             if not c["streets"][key]["pt"]: c["streets"][key]["pt"] = pt
             stats["official_points"] += 1
 
@@ -276,6 +333,10 @@ def build(raw, official, out, gov=(), extra=(), synonyms=None):
         d.sort()
         print(f"ACCURACY {label} vs existing: n={len(d)} median={d[len(d)//2]:.0f}m p90={d[len(d)*9//10]:.0f}m "
               f"under50m={sum(x<=50 for x in d)*100/len(d):.0f}% over500m={sum(x>500 for x in d)*100/len(d):.1f}%")
+    for k, c in cities.items():
+        merge_variants(c, official_keys[k], stats)
+        flag_outliers(c, stats)
+    print("QUALITY", {x: stats[x] for x in ("variants_merged", "variant_conflicts", "source_conflicts", "outliers")})
     os.makedirs(out + "/db", exist_ok=True)
     version = time.strftime("%Y-%m-%dT%H%M")
     core, report, total = {"version": version, "cities": []}, [], 0
