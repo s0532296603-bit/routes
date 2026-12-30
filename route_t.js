@@ -293,19 +293,61 @@ $("sort").onclick = () => sortRoute(false);
 $("resort").onclick = () => sortRoute(true);
 $("clear").onclick = async () => {
   if (!confirm("למחוק את כל הרשימה?")) return;
-  route.stops = []; route.draft = ""; route.total = null; route.home = null; $("list").value = "";
+  route.stops = []; route.draft = ""; route.total = null; route.home = null; $("list").value = ""; $("columns").textContent = "";
   await saveRoute(); renderRoute(); message("");
 };
 $("list").oninput = () => { route.draft = $("list").value; saveRoute(); };
+// A table file: show which columns were taken, and let them be changed. The choice is remembered.
+function showColumns(rows, map) {
+  const box = $("columns");
+  box.textContent = "";
+  const titles = map.head < 0 ? [] : rows[map.head];
+  const example = rows[map.head + 1] || [];
+  const width = Math.max(...rows.slice(0, 60).map(r => r.length));
+  const fill = () => {
+    const lines = linesFrom(rows, map);
+    $("list").value = lines.join("\n");
+    $("list").oninput();
+    message(`${lines.length} שורות. בדוק שהעמודות נכונות ושהשורות נראות כמו כתובות, ואז לחץ ״אתר את הכתובות״.`);
+  };
+  for (const [key, text] of [["street", "עמודת רחוב או כתובת"], ["num", "עמודת מספר בית (אם נפרד)"], ["city", "עמודת יישוב (אם נפרד)"]]) {
+    const label = document.createElement("label"), select = document.createElement("select");
+    select.dataset.column = key;
+    select.append(new Option("— אין —", -1));
+    for (let i = 0; i < width; i++)
+      select.append(new Option(`${titles[i] || "עמודה " + (i + 1)}${example[i] ? " (" + example[i].slice(0, 25) + ")" : ""}`, i));
+    select.value = map[key];
+    select.onchange = () => {
+      map[key] = +select.value;
+      route.columns = { ...route.columns, [titles.join("|") || width]: { ...map } };
+      fill();
+    };
+    label.append(text, select);
+    box.append(label);
+  }
+  fill();
+}
+
 $("file").onchange = async e => {
   const file = e.target.files[0];
   if (!file) return;
+  $("columns").textContent = "";
   message("קורא את הקובץ…");
   try {
-    const { lines, note } = await readAddressFile(file);
-    $("list").value = lines.join("\n");
-    $("list").oninput();
-    message(`נקראו ${lines.length} שורות.${note ? " " + note : ""} עבור עליהן ולחץ ״אתר את הכתובות״.`);
+    if (!core) throw new Error("קודם הורד את המאגר.");
+    const { lines, rows, note } = await readAddressFile(file);
+    if (rows) {
+      if (!rows.length) throw new Error("הקובץ ריק.");
+      let map = guessColumns(rows, $("defcity").value);
+      const titles = map.head < 0 ? [] : rows[map.head];
+      map = { ...map, ...(route.columns || {})[titles.join("|") || Math.max(...rows.slice(0, 60).map(r => r.length))] };
+      showColumns(rows, map);
+      if (note) message($("routeMsg").textContent + " " + note);
+    } else {
+      $("list").value = lines.join("\n");
+      $("list").oninput();
+      message(`נקראו ${lines.length} שורות.${note ? " " + note : ""} עבור עליהן ולחץ ״אתר את הכתובות״.`);
+    }
   } catch (err) { message("לא הצלחתי לקרוא את הקובץ: " + err.message); }
   e.target.value = "";
 };
