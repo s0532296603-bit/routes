@@ -240,19 +240,28 @@ def build(raw, official, out, gov=(), extra=()):
         if not c["streets"][key]["pt"]: c["streets"][key]["pt"] = pt
         stats["list_points"] += 1
 
-    for name, sname, num, lat, lon in gov:   # government points override OpenStreetMap
-        c = city(name)
-        key = street(c, sname)
-        pt = [round(lat,5), round(lon,5)]
-        old = c["houses"].setdefault(key, {}).get(num)
-        if old and len(old) == 3: compare["city_file"].append(meters(old, pt))
-        c["houses"][key][num] = pt
-        if not c["streets"][key]["pt"]: c["streets"][key]["pt"] = pt
-        stats["gov_points"] += 1
+    sources = collections.defaultdict(list)
+    for row in gov: sources[row[5] if len(row) > 5 else "city_file"].append(row[:5])
+    for label, rows in sources.items():
+        d = []
+        for name, sname, num, lat, lon in rows:
+            c = cities.get(norm(name))
+            old = c and c["houses"].get(skey(c, sname), {}).get(num)
+            if old: d.append(meters(old, (lat, lon)))
+        if d: compare[label] = d
+        if len(d) >= 50 and sorted(d)[len(d)//2] > 100:
+            print("REJECTED source (disagrees with existing data):", label); continue
+        for name, sname, num, lat, lon in rows:   # official points override other sources
+            c = city(name)
+            key = street(c, sname)
+            pt = [round(lat,5), round(lon,5)]
+            c["houses"].setdefault(key, {})[num] = pt
+            if not c["streets"][key]["pt"]: c["streets"][key]["pt"] = pt
+            stats["official_points"] += 1
 
     for label, d in compare.items():
         d.sort()
-        print(f"ACCURACY list vs {label}: n={len(d)} median={d[len(d)//2]:.0f}m p90={d[len(d)*9//10]:.0f}m "
+        print(f"ACCURACY {label} vs existing: n={len(d)} median={d[len(d)//2]:.0f}m p90={d[len(d)*9//10]:.0f}m "
               f"under50m={sum(x<=50 for x in d)*100/len(d):.0f}% over500m={sum(x>500 for x in d)*100/len(d):.1f}%")
     os.makedirs(out + "/db", exist_ok=True)
     version = time.strftime("%Y-%m-%dT%H%M")
@@ -307,6 +316,8 @@ def main():
     except Exception as e:
         print("WARNING: government address file failed:", e); gov = []
     raw = read_pbf(args[0])
+    import muni
+    gov += muni.read_all()
     extra, bad = read_list(os.path.join(os.path.dirname(os.path.abspath(__file__)), "addresses_odata.csv.gz"))
     print("LIST", len(extra), dict(bad))
     m = build(raw, official, args[1], gov, extra)
