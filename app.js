@@ -158,7 +158,9 @@ async function lookup() {
     if (!same.length) same = find(f => order(f) === order(want));
     if (same.length === 1) { sk = same[0]; note += `רחוב: ${c.streets[sk][0]}\n`; }
     else {
-      const part = same.length ? same : find(f => ` ${f} `.includes(` ${want} `));
+      let part = same.length ? same : find(f => ` ${f} `.includes(` ${want} `));
+      const bones = f => order(f).replace(/[אוי]/g, "");   // "סאלד" ~ "סולד": offered, never chosen for you
+      if (!part.length) part = find(f => bones(f) === bones(want));
       if (part.length) return choices("לאיזה רחוב התכוונת?", part.map(k => c.streets[k][0]), "street");
       return say(`הרחוב לא נמצא ב${c.name}.`);
     }
