@@ -18,6 +18,7 @@ def clusters(pts, gap):
     return sorted(out,key=len,reverse=True)
 core=load("core.gz"); cities={c["name"]:c for c in core["cities"]}
 
+cache={}
 for city,street in json.load(open("suspects.json")):
     c=cities.get(city)
     k=next((k for k,v in c["streets"].items() if v[0]==street),None) if c else None
