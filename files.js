@@ -100,7 +100,7 @@ function linesFrom(rows, map) {
   return data.map(r => {
     const part = i => i < 0 ? "" : r[i] || "";
     const street = [part(map.street), part(map.num)].filter(Boolean).join(" "), city = part(map.city);
-    return part(map.street) ? [street, city && !street.includes(city) ? city : ""].filter(Boolean).join(", ") : "";
+    return [street, city && !street.includes(city) ? city : ""].filter(Boolean).join(", ");
   }).filter(Boolean);
 }
 
@@ -110,31 +110,79 @@ function csvRows(text) {
     .map(c => c.replace(new RegExp(sep + "$"), "").replace(/^"(.*)"$/, "$1").replace(/""/g, '"').trim()));
 }
 
-async function pdfLines(buf) {
+// Text pieces of one cell or line, in reading order: top to bottom, then right to left for Hebrew.
+function joinPieces(items) {
+  const lines = [];
+  for (const i of [...items].sort((a, b) => b.y - a.y)) {
+    const line = lines[lines.length - 1];
+    if (line && line.y - i.y < 4) line.items.push(i);
+    else lines.push({ y: i.y, items: [i] });
+  }
+  return lines.map(line => {
+    const rtl = line.items.some(i => /[א-ת]/.test(i.str));
+    return line.items.sort((a, b) => rtl ? b.x - a.x : a.x - b.x).map(i => i.str.trim()).join(" ");
+  });
+}
+
+// A table with a heading row (עיר, כתובת…): columns by the headings, one row per locality cell.
+// Cells wrapped over several lines stay together. Returns null when there is no such heading.
+function pdfTable(pages) {
+  const heading = /^(עיר|יישוב|ישוב|כתובת|כתובת מלאה|כתובת למשלוח|רחוב)$/;
+  let columns = null, titles = null;
+  const rows = [];
+  for (const items of pages) {
+    const first = items.find(i => heading.test(i.str.trim()) &&
+      items.filter(j => Math.abs(j.y - i.y) < 4 && heading.test(j.str.trim())).length > 1);
+    let body = items;
+    if (first) {
+      const top = items.filter(i => Math.abs(i.y - first.y) < 4).sort((a, b) => b.x - a.x);
+      const cells = [];
+      for (const i of top) {   // words of one heading sit close together
+        const last = cells[cells.length - 1];
+        if (last && last.x - (i.x + i.w) < 6) { last.str += " " + i.str.trim(); last.w += last.x - i.x; last.x = i.x; }
+        else cells.push({ str: i.str.trim(), x: i.x, w: i.w });
+      }
+      columns = cells.map(c => c.x + c.w / 2);
+      if (!titles) rows.push(titles = cells.map(c => c.str));
+      body = items.filter(i => i.y < first.y - 4);
+    }
+    if (!columns) continue;
+    const column = i => columns.reduce((best, x, n) => Math.abs(i.x + i.w / 2 - x) < Math.abs(i.x + i.w / 2 - columns[best]) ? n : best, 0);
+    const placed = body.map(i => ({ ...i, column: column(i) }));
+    const city = titles.findIndex(t => /עיר|ישוב|יישוב/.test(t)), address = titles.findIndex(t => /כתובת|רחוב/.test(t));
+    const anchors = [];
+    for (const key of [city, address])
+      for (const i of placed.filter(p => p.column === key).sort((a, b) => b.y - a.y))
+        if (!anchors.some(y => Math.abs(y - i.y) < 11)) anchors.push(i.y);
+    anchors.sort((a, b) => b - a);
+    const cells = anchors.map(() => columns.map(() => []));
+    for (const i of placed) {
+      if (!anchors.length) break;
+      let at = 0;
+      anchors.forEach((y, n) => { if (Math.abs(y - i.y) < Math.abs(anchors[at] - i.y)) at = n; });
+      cells[at][i.column].push(i);
+    }
+    rows.push(...cells.map(row => row.map(c => joinPieces(c).join(" "))));
+  }
+  return titles && rows.length > 1 ? rows : null;
+}
+
+async function readPdf(buf) {
   const pdfjs = await import("./pdf.min.mjs");
   pdfjs.GlobalWorkerOptions.workerSrc = "./pdf.worker.min.mjs";
-  const doc = await pdfjs.getDocument({ data: new Uint8Array(buf) }).promise, lines = [];
-  for (let p = 1; p <= doc.numPages; p++) {
-    const items = (await (await doc.getPage(p)).getTextContent()).items.filter(i => i.str.trim());
-    const rows = [];
-    for (const i of items.sort((a, b) => b.transform[5] - a.transform[5])) {
-      const row = rows[rows.length - 1];
-      if (row && Math.abs(row.y - i.transform[5]) < 4) row.items.push(i);
-      else rows.push({ y: i.transform[5], items: [i] });
-    }
-    for (const row of rows) {
-      const rtl = row.items.some(i => /[א-ת]/.test(i.str));
-      row.items.sort((a, b) => rtl ? b.transform[4] - a.transform[4] : a.transform[4] - b.transform[4]);
-      lines.push(row.items.map(i => i.str.trim()).join(" "));
-    }
-  }
-  return lines;
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(buf) }).promise, pages = [];
+  for (let p = 1; p <= doc.numPages; p++)
+    pages.push((await (await doc.getPage(p)).getTextContent()).items.filter(i => i.str.trim())
+      .map(i => ({ str: i.str, x: i.transform[4], y: i.transform[5], w: i.width })));
+  const rows = pdfTable(pages);
+  return rows ? { rows } : { lines: pages.flatMap(joinPieces) };
 }
 
 async function readAddressFile(file) {
   const name = file.name.toLowerCase(), buf = await file.arrayBuffer();
   if (name.endsWith(".pdf") || file.type === "application/pdf") {
-    const lines = await pdfLines(buf);
+    const { rows, lines } = await readPdf(buf);
+    if (rows) return { rows, note: "" };
     if (!lines.length) throw new Error("אין בקובץ טקסט. כנראה זה PDF סרוק או צילום, ואותו אני לא יודע לקרוא.");
     return { lines, note: "ב־PDF כדאי לוודא שהשורות יצאו בסדר הנכון." };
   }

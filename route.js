@@ -74,7 +74,8 @@ function parseAddress(line, defaultCity) {
     // "word 12": the places a street name can end
     const numbered = rest.map((w, j) => j).filter(j => j && isNumber(rest[j]) && !isNumber(rest[j - 1]) && piece[j] === piece[j - 1]);
     const forms = streetForms(city.c);
-    const base = city.fallback ? 0 : 20 + (city.to - city.from) * 2 + city.from / 100 - (isNumber(words[city.to] || "") ? 10 : 0);
+    const own = !city.fallback && words.every((w, i) => (part[i] === part[city.from]) === (i >= city.from && i < city.to));
+    const base = city.fallback ? 0 : (own ? 100 : 20) + (city.to - city.from) * 2 + city.from / 100 - (isNumber(words[city.to] || "") ? 10 : 0);
     let found = false;
     for (let size = Math.min(5, rest.length); size; size--)
       for (let i = 0; i + size <= rest.length; i++) {
