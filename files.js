@@ -91,17 +91,31 @@ function guessColumns(rows, defaultCity) {
     num = named.num;
     if (num === undefined && share(street + 1, v => /^\d{1,3}\s?[א-ת]?$/.test(v)) >= 0.5) num = street + 1;
   }
-  return { head, street: street ?? -1, num: num ?? -1, city: city ?? -1 };
+  // recipient details, by heading only; shown on the stop and kept on the phone
+  const titled = (re, skip) => {
+    const i = head < 0 ? -1 : rows[head].findIndex((t, n) => re.test(clean(t)) && !skip.includes(n));
+    return i;
+  };
+  const used = [street, num, city].filter(x => x >= 0);
+  const phone = titled(/טלפון|נייד|פלאפון|^טל$|phone/i, used);
+  const note = titled(/הערה|הערות|הנחיות/, used);
+  const hood = titled(/שכונה|רובע/, used);
+  const name = titled(/שם|נמען|לקוח|מקבל|name/i, [...used, phone, note, hood, ...(head < 0 ? [] : rows[head].map((t, n) => /עיר|ישוב|יישוב|רחוב|כתובת/.test(t) ? n : -1))]);
+  return { head, street: street ?? -1, num: num ?? -1, city: city ?? -1, name, phone, note, hood };
 }
 
-function linesFrom(rows, map) {
-  const data = rows.slice(map.head + 1);
-  if (map.street < 0) return data.map(r => r.filter(Boolean).join(", ")).filter(Boolean);
-  return data.map(r => {
-    const part = i => i < 0 ? "" : r[i] || "";
-    const street = [part(map.street), part(map.num)].filter(Boolean).join(" "), city = part(map.city);
-    return [street, city && !street.includes(city) ? city : ""].filter(Boolean).join(", ");
-  }).filter(Boolean);
+// One entry per data row: the address line, and the recipient details that go with it.
+function entriesFrom(rows, map) {
+  return rows.slice(map.head + 1).map(r => {
+    const part = i => i >= 0 && r[i] || "";
+    let line;
+    if (map.street < 0) line = r.filter(Boolean).join(", ");
+    else {
+      const street = [part(map.street), part(map.num)].filter(Boolean).join(" "), city = part(map.city);
+      line = [street, city && !street.includes(city) ? city : ""].filter(Boolean).join(", ");
+    }
+    return { line: line.trim(), name: part(map.name), phone: part(map.phone), note: part(map.note), hood: part(map.hood) };
+  }).filter(e => e.line);
 }
 
 function csvRows(text) {
@@ -150,17 +164,27 @@ function pdfTable(pages) {
     const column = i => columns.reduce((best, x, n) => Math.abs(i.x + i.w / 2 - x) < Math.abs(i.x + i.w / 2 - columns[best]) ? n : best, 0);
     const placed = body.map(i => ({ ...i, column: column(i) }));
     const city = titles.findIndex(t => /עיר|ישוב|יישוב/.test(t)), address = titles.findIndex(t => /כתובת|רחוב/.test(t));
+    // lines of one wrapped cell are closer together than lines of neighbouring rows
+    const blocks = columns.map((x, n) => {
+      const list = [];
+      for (const i of placed.filter(p => p.column === n).sort((a, b) => b.y - a.y)) {
+        const block = list[list.length - 1];
+        if (block && block.low - i.y < (i.h || 9) * 1.3) { block.items.push(i); block.low = i.y; }
+        else list.push({ items: [i], high: i.y, low: i.y });
+      }
+      return list;
+    });
     const anchors = [];
     for (const key of [city, address])
-      for (const i of placed.filter(p => p.column === key).sort((a, b) => b.y - a.y))
-        if (!anchors.some(y => Math.abs(y - i.y) < 11)) anchors.push(i.y);
+      for (const b of blocks[key] || [])
+        if (!anchors.some(y => Math.abs(y - (b.high + b.low) / 2) < 11)) anchors.push((b.high + b.low) / 2);
     anchors.sort((a, b) => b - a);
     const cells = anchors.map(() => columns.map(() => []));
-    for (const i of placed) {
+    const nearest = y => anchors.reduce((at, a, n) => Math.abs(a - y) < Math.abs(anchors[at] - y) ? n : at, 0);
+    for (const b of blocks.flat()) {
       if (!anchors.length) break;
-      let at = 0;
-      anchors.forEach((y, n) => { if (Math.abs(y - i.y) < Math.abs(anchors[at] - i.y)) at = n; });
-      cells[at][i.column].push(i);
+      const crosses = anchors.filter(y => y <= b.high + 3 && y >= b.low - 3).length > 1;
+      for (const i of b.items) cells[nearest(crosses ? i.y : (b.high + b.low) / 2)][i.column].push(i);
     }
     rows.push(...cells.map(row => row.map(c => joinPieces(c).join(" "))));
   }
@@ -173,7 +197,7 @@ async function readPdf(buf) {
   const doc = await pdfjs.getDocument({ data: new Uint8Array(buf) }).promise, pages = [];
   for (let p = 1; p <= doc.numPages; p++)
     pages.push((await (await doc.getPage(p)).getTextContent()).items.filter(i => i.str.trim())
-      .map(i => ({ str: i.str, x: i.transform[4], y: i.transform[5], w: i.width })));
+      .map(i => ({ str: i.str, x: i.transform[4], y: i.transform[5], w: i.width, h: i.height })));
   const rows = pdfTable(pages);
   return rows ? { rows } : { lines: pages.flatMap(joinPieces) };
 }

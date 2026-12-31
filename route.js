@@ -187,8 +187,12 @@ async function addList() {
   const fixes = await loadFixes();
   route.stops = [];
   route.total = null;
+  const waiting = [...(route.extras || [])];   // details from a table file, matched by the address line
   for (const [i, text] of lines.entries()) {
-    const stop = { id: Date.now() + i, text, done: false };
+    const at = waiting.findIndex(e => e.line === text);
+    const { line, ...extra } = at < 0 ? {} : waiting.splice(at, 1)[0];
+    const stop = { ...extra, id: Date.now() + i, text, done: false };
+    stop.phone = stop.phone || phonesIn(text).join(", ");
     await parseStop(stop, fixes);
     route.stops.push(stop);
   }
@@ -198,6 +202,27 @@ async function addList() {
   const skipped = all.length - lines.length;
   message(`${route.stops.length} כתובות. ${bad ? bad + " לא אותרו, בדוק אותן לפני הסידור." : "כולן אותרו."}` +
           (skipped ? ` ${skipped} שורות בלי מספר ובלי יישוב דולגו.` : ""));
+}
+
+const phonesIn = text => (String(text || "").match(/(?:\+972|\b0)[\d\- ]{7,13}\d\b/g) || []).map(p => p.trim());
+
+function recipient(s) {
+  const box = document.createElement("div");
+  const lines = [s.name && `👤 ${s.name}`, s.hood && `שכונה: ${s.hood}`, s.note && `📝 ${s.note}`].filter(Boolean);
+  if (lines.length) {
+    const info = document.createElement("small");
+    info.className = "who";
+    info.textContent = lines.join("\n");
+    box.append(info);
+  }
+  for (const phone of phonesIn(s.phone)) {
+    const a = document.createElement("a");
+    a.className = "nav second";
+    a.href = "tel:" + phone.replace(/[^\d+]/g, "");
+    a.textContent = `📞 התקשר ${phone}`;
+    box.append(a);
+  }
+  return box;
 }
 
 const message = text => { $("routeMsg").textContent = text; };
@@ -253,7 +278,7 @@ function renderRoute() {
     title.textContent = `${s.done ? "✓" : s.point ? ++number + "." : "✗"} ${known ? addressText(s.street, s.num, s.city) : s.text}`;
     const info = document.createElement("small");
     info.textContent = `${s.label}\nבמקור: ${s.text}`;
-    card.append(title, info);
+    card.append(title, recipient(s), info);
     const change = async fn => { fn(); await saveRoute(); renderRoute(); };
     if (!s.done && s.choose)
       for (const name of s.choose.names.slice(0, 8))
@@ -294,7 +319,7 @@ $("sort").onclick = () => sortRoute(false);
 $("resort").onclick = () => sortRoute(true);
 $("clear").onclick = async () => {
   if (!confirm("למחוק את כל הרשימה?")) return;
-  route.stops = []; route.draft = ""; route.total = null; route.home = null; $("list").value = ""; $("columns").textContent = "";
+  route.stops = []; route.extras = []; route.draft = ""; route.total = null; route.home = null; $("list").value = ""; $("columns").textContent = "";
   await saveRoute(); renderRoute(); message("");
 };
 $("list").oninput = () => { route.draft = $("list").value; saveRoute(); };
@@ -306,12 +331,14 @@ function showColumns(rows, map) {
   const example = rows[map.head + 1] || [];
   const width = Math.max(...rows.slice(0, 60).map(r => r.length));
   const fill = () => {
-    const lines = linesFrom(rows, map);
+    const entries = entriesFrom(rows, map), lines = entries.map(e => e.line);
+    route.extras = entries;
     $("list").value = lines.join("\n");
     $("list").oninput();
     message(`${lines.length} שורות. בדוק שהעמודות נכונות ושהשורות נראות כמו כתובות, ואז לחץ ״אתר את הכתובות״.`);
   };
-  for (const [key, text] of [["street", "עמודת רחוב או כתובת"], ["num", "עמודת מספר בית (אם נפרד)"], ["city", "עמודת יישוב (אם נפרד)"]]) {
+  for (const [key, text] of [["street", "עמודת רחוב או כתובת"], ["num", "עמודת מספר בית (אם נפרד)"], ["city", "עמודת יישוב (אם נפרד)"],
+      ["name", "עמודת שם"], ["phone", "עמודת טלפון"], ["note", "עמודת הערות"], ["hood", "עמודת שכונה"]]) {
     const label = document.createElement("label"), select = document.createElement("select");
     select.dataset.column = key;
     select.append(new Option("— אין —", -1));
@@ -333,6 +360,7 @@ $("file").onchange = async e => {
   const file = e.target.files[0];
   if (!file) return;
   $("columns").textContent = "";
+  route.extras = [];
   message("קורא את הקובץ…");
   try {
     if (!core) throw new Error("קודם הורד את המאגר.");
