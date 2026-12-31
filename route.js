@@ -247,7 +247,6 @@ async function roadTimes(from, to, key) {
 // Order by driving time. A leg the service cannot route gets an estimate from the straight line.
 async function orderByRoad(points, start, end, key) {
   const { leg, requests } = await roadTimes([start, ...points].filter(Boolean), [...points, end].filter(Boolean), key);
-  let missing = 0;
   const time = (a, b) => {
     const t = leg(a, b)[0];
     if (t !== null) return t;
@@ -256,12 +255,13 @@ async function orderByRoad(points, start, end, key) {
   const best = orderPoints(points, start, end, time);
   const path = [start, ...best.order.map(i => points[i]), end].filter(Boolean);
   let km = 0;
+  const estimated = [];   // places in the path reached by a leg the service could not route
   for (let i = 1; i < path.length; i++) {
     const metres = leg(path[i - 1], path[i])[1];
-    if (metres === null) missing++;
+    if (metres === null) estimated.push(i);
     km += (metres ?? meters(path[i - 1], path[i]) * 1.4) / 1000;
   }
-  return { order: best.order, seconds: best.length, km, missing, requests };
+  return { order: best.order, seconds: best.length, km, estimated, requests };
 }
 
 const minutes = seconds => {
@@ -392,16 +392,27 @@ async function sortRoute(fromHere) {
       try { road = await orderByRoad(points, start, end, key); } catch (e) { why = e.message; }
     }
     const best = road || orderPoints(points, start, end);
-    route.stops = [...done, ...best.order.map(i => open[i]), ...lost];
+    const ordered = best.order.map(i => open[i]);
+    route.stops = [...done, ...ordered, ...lost];
+    route.stops.forEach(s => delete s.estimatedFrom);
+    // "stop 19" is the number on the card
+    const name = s => addressText(s.street, s.num, s.city);
+    const path = [start && { label: "נקודת היציאה" }, ...ordered.map((s, k) => ({ s, label: `עצירה ${k + 1} (${name(s)})` })),
+                  end && { label: "נקודת הסיום" }].filter(Boolean);
+    const gaps = (road?.estimated || []).map(i => {
+      if (path[i].s) path[i].s.estimatedFrom = path[i - 1].label;
+      return `${path[i - 1].label} ← ${path[i].label}`;
+    });
     await saveRoute();
     renderRoute();
     const how = road
       ? `כ־${minutes(road.seconds)} נסיעה, ${road.km.toFixed(1)} ק״מ (בלי עומסי תנועה ובלי זמן מסירה).` +
-        (road.requests ? ` בקשות לשירות: ${road.requests}${quota === null ? "" : `, נותרו היום ${quota}`}.` : " בלי בקשה לשירות, הזמנים היו שמורים.") +
-        (road.missing ? " לחלק מהקטעים אין דרך בנתוני השירות, ושם הזמן הוערך לפי מרחק אווירי." : "")
+        (road.requests ? ` בקשות לשירות: ${road.requests}${quota === null ? "" : `, נותרו היום ${quota}`}.` : " בלי בקשה לשירות, הזמנים היו שמורים.")
       : `כ־${(best.length / 1000).toFixed(1)} ק״מ בקו אווירי (המרחק בכביש ארוך יותר).` + (why ? ` הסידור לא לפי כבישים: ${why}.` : "");
     message(`${open.length} עצירות סודרו, ${how}` +
-            (lost.length ? ` שים לב: ${lost.length} כתובות לא אותרו ואינן בסדר. הן בסוף הרשימה.` : ""));
+            (lost.length ? ` שים לב: ${lost.length} כתובות לא אותרו ואינן בסדר. הן בסוף הרשימה.` : "") +
+            (gaps.length ? `\n⚠ ב־${gaps.length} קטעים אין דרך בנתוני שירות הניתוב. הזמן והמרחק בהם הם הערכה לפי מרחק אווירי, ולרוב נמוכים מהאמת:\n` +
+              gaps.join("\n") : ""));
   } catch (e) { message(e.message); }
 }
 
@@ -417,7 +428,8 @@ function renderRoute() {
     const known = s.city && (s.point || s.choose);   // not located: show the line as it was written
     title.textContent = `${s.done ? "✓" : s.point ? ++number + "." : "✗"} ${known ? addressText(s.street, s.num, s.city) : s.text}`;
     const info = document.createElement("small");
-    info.textContent = `${s.label}\nבמקור: ${s.text}`;
+    info.textContent = `${s.label}\nבמקור: ${s.text}` +
+      (s.estimatedFrom && !s.done ? `\n⚠ זמן הנסיעה מ${s.estimatedFrom} אל כאן הוא הערכה בלבד.` : "");
     card.append(title, recipient(s), info);
     const change = async fn => { fn(); await saveRoute(); renderRoute(); };
     if (!s.done && s.choose)
@@ -432,7 +444,10 @@ function renderRoute() {
     row.className = "row";
     row.append(button(s.done ? "בטל נמסר" : "נמסר", () => change(() => { s.done = !s.done; })));
     if (!s.done) {
-      const move = d => change(() => route.stops.splice(i + d, 0, ...route.stops.splice(i, 1)));
+      const move = d => change(() => {
+        route.stops.splice(i + d, 0, ...route.stops.splice(i, 1));
+        route.stops.forEach(x => delete x.estimatedFrom);
+      });
       row.append(button("▲", () => i && move(-1), "second"), button("▼", () => i < route.stops.length - 1 && move(1), "second"),
         button("ערוך", async () => {
           const text = prompt("תקן את הכתובת:", s.text);
