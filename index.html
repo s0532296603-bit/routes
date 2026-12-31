@@ -55,6 +55,11 @@ button.small{padding:8px}
 <button id="sort">סדר מסלול</button>
 <p id="routeMsg"></p>
 <div id="routeTools" hidden>
+<p><label>זמן לבדיקה מעמיקה
+<select id="deepTime"><option value="2">2 דקות</option><option value="5" selected>5 דקות</option><option value="15">15 דקות</option><option value="30">30 דקות</option><option value="60">שעה</option></select></label></p>
+<button id="deep" class="second">בדיקה מעמיקה</button>
+<p id="deepMsg"></p>
+<p><small>אחרי ״סדר מסלול״: ממשיך לחפש מסלול קצר יותר ושומר כל שיפור. השאר את האתר פתוח על המסך. אפשר לעצור בכל רגע.</small></p>
 <button id="resort" class="second">סדר מחדש את מה שנשאר, מהמקום שאני בו</button>
 <button id="clear" class="second">נקה את הרשימה</button>
 </div>
@@ -84,6 +89,7 @@ button.small{padding:8px}
 <script src="fixes.js"></script>
 <script src="files.js"></script>
 <script src="app.js"></script>
+<script src="opt.js"></script>
 <script src="route.js"></script>
 <script src="sync.js"></script>
 </body>

@@ -21,7 +21,7 @@ jobs:
             || get https://download.openstreetmap.fr/extracts/asia/israel_and_palestine-latest.osm.pbf
       - run: |
           mkdir site
-          cp index.html app.js fixes.js files.js route.js sync.js sw.js manifest.webmanifest icon.png site/
+          cp index.html app.js fixes.js files.js route.js sync.js opt.js deep.js sw.js manifest.webmanifest icon.png site/
           npm pack --silent pdfjs-dist@5.4.530 && tar xzf pdfjs-dist-*.tgz   # PDF reading, served with the app for offline use
           cp package/legacy/build/pdf.min.mjs package/legacy/build/pdf.worker.min.mjs site/
           python build_db.py /tmp/israel.pbf site

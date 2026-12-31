@@ -112,44 +112,9 @@ const meters = (a, b) => Math.hypot((a[0] - b[0]) * 111000, (a[1] - b[1]) * 9450
 // of "shake the route and improve again", keeping the best. Works for one-way costs (A→B ≠ B→A).
 function orderPoints(points, start, end, dist = meters, budget = 1500) {
   const n = points.length, S = n, E = n + 1;
-  const node = i => i === S ? start : i === E ? end : points[i];
-  const D = Array.from({ length: n + 2 }, (_, a) => Array.from({ length: n + 2 }, (_, b) =>
-    a !== b && node(a) && node(b) ? dist(node(a), node(b)) : 0));
-  const cost = p => { let sum = 0; for (let i = 1; i < p.length; i++) sum += D[p[i - 1]][p[i]]; return sum; };
+  const D = costTable(points, start, end, dist);
   let seed = 12345;
   const random = k => (seed = seed * 48271 % 2147483647) % k;   // same list, same answer
-
-  function improve(p) {
-    const fwd = new Float64Array(n + 2), back = new Float64Array(n + 2);
-    const sums = () => { for (let i = 1; i < p.length; i++) { fwd[i] = fwd[i - 1] + D[p[i - 1]][p[i]]; back[i] = back[i - 1] + D[p[i]][p[i - 1]]; } };
-    sums();
-    for (let changed = true; changed;) {
-      changed = false;
-      for (let i = 1; i < n; i++)   // reverse p[i..j]
-        for (let j = i + 1; j <= n; j++) {
-          const delta = D[p[i - 1]][p[j]] + back[j] - back[i] + D[p[i]][p[j + 1]]
-                      - D[p[i - 1]][p[i]] - (fwd[j] - fwd[i]) - D[p[j]][p[j + 1]];
-          if (delta < -1e-7) {
-            for (let a = i, b = j; a < b; a++, b--) [p[a], p[b]] = [p[b], p[a]];
-            sums(); changed = true;
-          }
-        }
-      for (let size = 1; size <= 3; size++)   // move p[i..i+size-1] to between p[k] and p[k+1]
-        for (let i = 1; i + size <= n + 1; i++)
-          for (let k = 0; k <= n; k++) {
-            if (k >= i - 1 && k < i + size) continue;
-            const first = p[i], last = p[i + size - 1];
-            const delta = D[p[i - 1]][p[i + size]] - D[p[i - 1]][first] - D[last][p[i + size]]
-                        + D[p[k]][first] + D[last][p[k + 1]] - D[p[k]][p[k + 1]];
-            if (delta < -1e-7) {
-              const run = p.splice(i, size);
-              p.splice(k < i ? k + 1 : k + 1 - size, 0, ...run);
-              sums(); changed = true;
-            }
-          }
-    }
-    return p;
-  }
 
   const left = points.map((p, i) => i), first = [S];
   let at = start ? S : null;
@@ -160,24 +125,20 @@ function orderPoints(points, start, end, dist = meters, budget = 1500) {
     first.push(at);
   }
   first.push(E);
-  let route = improve(first), length = cost(route);
+  let route = improveTour(D, first, n), length = tourCost(D, route);
   const until = Date.now() + budget;
   for (let idle = 0; n > 3 && idle < 40 * n && Date.now() < until; idle++) {
-    let next;
-    if (n < 8 || idle % 2) {   // take a random run out and put it elsewhere
-      next = route.slice(1, -1);
-      const size = 1 + random(Math.min(n - 1, 12)), run = next.splice(random(n - size + 1), size);
-      next.splice(random(next.length + 1), 0, ...run);
-      next = [S, ...next, E];
-    } else {                   // swap two neighbouring runs, keeping their direction
-      const reach = Math.max(2, Math.min(30, Math.floor(n / 2)));
-      const a = 1 + random(n - 2), b = a + 1 + random(Math.min(reach, n - a - 1)), c = b + 1 + random(Math.min(reach, n + 1 - b - 1));
-      next = [...route.slice(0, a), ...route.slice(b, c), ...route.slice(a, b), ...route.slice(c)];
-    }
-    const l = cost(improve(next));
+    const next = improveTour(D, kickTour(route, n, idle, random), n), l = tourCost(D, next);
     if (l < length - 1e-7) { route = next; length = l; idle = -1; }
   }
   return { order: route.slice(1, -1), length };
+}
+
+// Cost of every leg between stops, start (row n) and end (row n + 1). No start or end costs nothing.
+function costTable(points, start, end, dist) {
+  const n = points.length, node = i => i === n ? start : i === n + 1 ? end : points[i];
+  return Array.from({ length: n + 2 }, (_, a) => Array.from({ length: n + 2 }, (_, b) =>
+    a !== b && node(a) && node(b) ? dist(node(a), node(b)) : 0));
 }
 
 /* ---------- road travel times (openrouteservice, with the driver's own free key) ---------- */
@@ -210,7 +171,7 @@ async function askMatrix(from, to, key) {
 async function roadTimes(from, to, key) {
   const month = 30 * 24 * 3600 * 1000;
   let saved = await get("times");
-  if (!saved || Date.now() - saved.since > month || Object.keys(saved.pairs).length > 60000) saved = { since: Date.now(), pairs: {} };
+  if (!saved || Date.now() - saved.since > month || Object.keys(saved.pairs).length > 300000) saved = { since: Date.now(), pairs: {} };
   const unique = list => [...new Map(list.map(p => [spot(p), p])).values()];
   const sources = unique(from), targets = unique(to);
   const groups = new Map();   // sources that miss the same destinations go in one request
@@ -247,13 +208,14 @@ async function roadTimes(from, to, key) {
 // Order by driving time. A leg the service cannot route gets an estimate from the straight line.
 async function orderByRoad(points, start, end, key) {
   const { leg, requests } = await roadTimes([start, ...points].filter(Boolean), [...points, end].filter(Boolean), key);
-  const time = (a, b) => {
-    const t = leg(a, b)[0];
-    if (t !== null) return t;
-    return meters(a, b) * 1.4 / 8;   // seconds
-  };
-  const best = orderPoints(points, start, end, time);
-  const path = [start, ...best.order.map(i => points[i]), end].filter(Boolean);
+  const best = orderPoints(points, start, end, roadTime(leg));
+  return { order: best.order, seconds: best.length, requests, ...measure([start, ...best.order.map(i => points[i]), end].filter(Boolean), leg) };
+}
+
+const roadTime = leg => (a, b) => leg(a, b)[0] ?? meters(a, b) * 1.4 / 8;   // seconds
+
+// Road length of a path, and which places in it are reached by a leg the service could not route.
+function measure(path, leg) {
   let km = 0;
   const estimated = [];   // places in the path reached by a leg the service could not route
   for (let i = 1; i < path.length; i++) {
@@ -261,7 +223,7 @@ async function orderByRoad(points, start, end, key) {
     if (metres === null) estimated.push(i);
     km += (metres ?? meters(path[i - 1], path[i]) * 1.4) / 1000;
   }
-  return { order: best.order, seconds: best.length, km, estimated, requests };
+  return { km, estimated };
 }
 
 const minutes = seconds => {
@@ -317,6 +279,9 @@ async function addList() {
   const fixes = await loadFixes();
   route.stops = [];
   route.total = null;
+  route.ends = null;
+  endDeep("הבדיקה נעצרה.");
+  $("deepMsg").textContent = "";
   const waiting = [...(route.extras || [])];   // details from a table file, matched by the address line
   for (const [i, text] of lines.entries()) {
     const at = waiting.findIndex(e => e.line === text);
@@ -393,16 +358,8 @@ async function sortRoute(fromHere) {
     }
     const best = road || orderPoints(points, start, end);
     const ordered = best.order.map(i => open[i]);
-    route.stops = [...done, ...ordered, ...lost];
-    route.stops.forEach(s => delete s.estimatedFrom);
-    // "stop 19" is the number on the card
-    const name = s => addressText(s.street, s.num, s.city);
-    const path = [start && { label: "נקודת היציאה" }, ...ordered.map((s, k) => ({ s, label: `עצירה ${k + 1} (${name(s)})` })),
-                  end && { label: "נקודת הסיום" }].filter(Boolean);
-    const gaps = (road?.estimated || []).map(i => {
-      if (path[i].s) path[i].s.estimatedFrom = path[i - 1].label;
-      return `${path[i - 1].label} ← ${path[i].label}`;
-    });
+    const gaps = applyOrder(done, ordered, lost, start, end, road?.estimated);
+    route.ends = { start, end };
     await saveRoute();
     renderRoute();
     const how = road
@@ -414,6 +371,84 @@ async function sortRoute(fromHere) {
             (gaps.length ? `\n⚠ ב־${gaps.length} קטעים אין דרך בנתוני שירות הניתוב. הזמן והמרחק בהם הם הערכה לפי מרחק אווירי, ולרוב נמוכים מהאמת:\n` +
               gaps.join("\n") : ""));
   } catch (e) { message(e.message); }
+}
+
+// Put the stops in the new order. Returns the legs whose time is only an estimate, and marks them.
+function applyOrder(done, ordered, lost, start, end, estimated) {
+  route.stops = [...done, ...ordered, ...lost];
+  route.stops.forEach(s => delete s.estimatedFrom);
+  // "stop 19" is the number on the card
+  const name = s => addressText(s.street, s.num, s.city);
+  const before = done.filter(s => s.point).length;
+  const path = [start && { label: "נקודת היציאה" }, ...ordered.map((s, k) => ({ s, label: `עצירה ${before + k + 1} (${name(s)})` })),
+                end && { label: "נקודת הסיום" }].filter(Boolean);
+  return (estimated || []).map(i => {
+    if (path[i].s) path[i].s.estimatedFrom = path[i - 1].label;
+    return `${path[i - 1].label} ← ${path[i].label}`;
+  });
+}
+
+/* ---------- deep check: a long search in the background, starting from the current order ---------- */
+
+let deep = null;   // the running check
+
+function endDeep(text) {
+  if (!deep) return;
+  deep.worker.terminate();
+  deep.lock?.release().catch(() => {});
+  clearInterval(deep.timer);
+  deep = null;
+  $("deep").textContent = "בדיקה מעמיקה";
+  if (text) $("deepMsg").textContent = text;
+}
+
+async function deepCheck() {
+  if (deep) return endDeep(deep.summary() + " הבדיקה נעצרה.");
+  const say = text => { $("deepMsg").textContent = text; };
+  try {
+    const open = route.stops.filter(s => !s.done && s.point);
+    if (!route.ends || open.length < 2) return say("קודם לחץ ״סדר מסלול״.");
+    const done = route.stops.filter(s => s.done), lost = route.stops.filter(s => !s.done && !s.point);
+    const delivered = done.filter(s => s.point).pop();
+    const start = delivered ? delivered.point : route.ends.start, end = route.ends.end;
+    const points = open.map(s => s.point), n = points.length;
+    say("מכין את הבדיקה…");
+    let leg = null, note = "";
+    const key = await get("orsKey");
+    if (key) {
+      try { ({ leg } = await roadTimes([start, ...points].filter(Boolean), [...points, end].filter(Boolean), key)); }
+      catch (e) { note = ` (לפי קו אווירי: ${e.message})`; }
+    }
+    const D = costTable(points, start, end, leg ? roadTime(leg) : meters);
+    const first = [n, ...points.map((p, i) => i), n + 1], before = tourCost(D, first);
+    const limit = +$("deepTime").value * 60000, began = Date.now();
+    const amount = v => leg ? minutes(v) : `${(v / 1000).toFixed(1)} ק״מ`;
+    const ids = list => list.map(s => `${s.id}:${s.done}:${s.point}`).join("|");
+    let length = before, found = began, shown = ids(route.stops), busy = Promise.resolve();
+    const clock = ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+    const summary = () => (before - length >= (leg ? 30 : 50)
+      ? `נמצא מסלול קצר ב־${amount(before - length)}${leg ? " נסיעה" : ""}. עכשיו: ${amount(length)}.`
+      : `לא נמצא שיפור של ממש. המסלול: ${amount(length)}.`) + note;
+    const worker = new Worker("deep.js");
+    deep = { worker, summary, timer: setInterval(() => say(
+      `בודק… ${clock(Date.now() - began)} מתוך ${clock(limit)}. ${summary()} שיפור אחרון לפני ${clock(Date.now() - found)}.`), 1000) };
+    worker.onerror = () => endDeep("הבדיקה נכשלה. המסלול נשאר כפי שהיה.");
+    worker.onmessage = ({ data }) => {
+      if (ids(route.stops) !== shown) return endDeep("הרשימה השתנתה, ולכן הבדיקה נעצרה.");
+      if (data.better) {
+        length = data.length; found = Date.now();
+        const ordered = data.order.map(i => open[i]);
+        const path = [start, ...ordered.map(s => s.point), end].filter(Boolean);
+        applyOrder(done, ordered, lost, start, end, leg ? measure(path, leg).estimated : []);
+        shown = ids(route.stops);
+        busy = saveRoute().then(renderRoute);
+      }
+      if (data.done) busy.then(() => endDeep(summary() + " הבדיקה הסתיימה."));
+    };
+    worker.postMessage({ D, n, first, ms: limit });
+    $("deep").textContent = "עצור ושמור את הטוב ביותר";
+    navigator.wakeLock?.request("screen").then(lock => { if (deep) deep.lock = lock; else lock.release(); }).catch(() => {});
+  } catch (e) { endDeep(); say(e.message); }
 }
 
 function renderRoute() {
@@ -470,11 +505,12 @@ function renderRoute() {
 }
 
 $("addList").onclick = addList;
-$("sort").onclick = () => sortRoute(false);
-$("resort").onclick = () => sortRoute(true);
+$("sort").onclick = () => { endDeep("הבדיקה נעצרה."); sortRoute(false); };
+$("resort").onclick = () => { endDeep("הבדיקה נעצרה."); sortRoute(true); };
+$("deep").onclick = deepCheck;
 $("clear").onclick = async () => {
   if (!confirm("למחוק את כל הרשימה?")) return;
-  route.stops = []; route.extras = []; route.draft = ""; route.total = null; route.home = null; $("list").value = ""; $("columns").textContent = "";
+  route.stops = []; route.extras = []; route.draft = ""; route.total = null; route.home = null; route.ends = null; endDeep(); $("deepMsg").textContent = ""; $("list").value = ""; $("columns").textContent = "";
   await saveRoute(); renderRoute(); message("");
 };
 $("list").oninput = () => { route.draft = $("list").value; saveRoute(); };
