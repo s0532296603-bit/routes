@@ -106,37 +106,77 @@ function parseAddress(line, defaultCity) {
 
 const meters = (a, b) => Math.hypot((a[0] - b[0]) * 111000, (a[1] - b[1]) * 94500);
 
-// Nearest neighbour, then reversing and moving short runs while that shortens the way. Straight lines only.
-function orderPoints(points, start, end, dist = meters) {
-  const left = points.map((p, i) => i), order = [];
-  let at = start || (left.length ? points[left[0]] : null);
+// Order of the stops between a fixed start and a fixed end (either may be absent).
+// Nearest neighbour, then local improvement (reversing a run, moving a short run), then many rounds
+// of "shake the route and improve again", keeping the best. Works for one-way costs (A→B ≠ B→A).
+function orderPoints(points, start, end, dist = meters, budget = 1500) {
+  const n = points.length, S = n, E = n + 1;
+  const node = i => i === S ? start : i === E ? end : points[i];
+  const D = Array.from({ length: n + 2 }, (_, a) => Array.from({ length: n + 2 }, (_, b) =>
+    a !== b && node(a) && node(b) ? dist(node(a), node(b)) : 0));
+  const cost = p => { let sum = 0; for (let i = 1; i < p.length; i++) sum += D[p[i - 1]][p[i]]; return sum; };
+  let seed = 12345;
+  const random = k => (seed = seed * 48271 % 2147483647) % k;   // same list, same answer
+
+  function improve(p) {
+    const fwd = new Float64Array(n + 2), back = new Float64Array(n + 2);
+    const sums = () => { for (let i = 1; i < p.length; i++) { fwd[i] = fwd[i - 1] + D[p[i - 1]][p[i]]; back[i] = back[i - 1] + D[p[i]][p[i - 1]]; } };
+    sums();
+    for (let changed = true; changed;) {
+      changed = false;
+      for (let i = 1; i < n; i++)   // reverse p[i..j]
+        for (let j = i + 1; j <= n; j++) {
+          const delta = D[p[i - 1]][p[j]] + back[j] - back[i] + D[p[i]][p[j + 1]]
+                      - D[p[i - 1]][p[i]] - (fwd[j] - fwd[i]) - D[p[j]][p[j + 1]];
+          if (delta < -1e-7) {
+            for (let a = i, b = j; a < b; a++, b--) [p[a], p[b]] = [p[b], p[a]];
+            sums(); changed = true;
+          }
+        }
+      for (let size = 1; size <= 3; size++)   // move p[i..i+size-1] to between p[k] and p[k+1]
+        for (let i = 1; i + size <= n + 1; i++)
+          for (let k = 0; k <= n; k++) {
+            if (k >= i - 1 && k < i + size) continue;
+            const first = p[i], last = p[i + size - 1];
+            const delta = D[p[i - 1]][p[i + size]] - D[p[i - 1]][first] - D[last][p[i + size]]
+                        + D[p[k]][first] + D[last][p[k + 1]] - D[p[k]][p[k + 1]];
+            if (delta < -1e-7) {
+              const run = p.splice(i, size);
+              p.splice(k < i ? k + 1 : k + 1 - size, 0, ...run);
+              sums(); changed = true;
+            }
+          }
+    }
+    return p;
+  }
+
+  const left = points.map((p, i) => i), first = [S];
+  let at = start ? S : null;
   while (left.length) {
     let best = 0;
-    for (let i = 1; i < left.length; i++) if (dist(at, points[left[i]]) < dist(at, points[left[best]])) best = i;
-    const [next] = left.splice(best, 1);
-    order.push(next); at = points[next];
+    if (at !== null) for (let i = 1; i < left.length; i++) if (D[at][left[i]] < D[at][left[best]]) best = i;
+    [at] = left.splice(best, 1);
+    first.push(at);
   }
-  const cost = o => {
-    let sum = 0, p = start;
-    for (const i of o) { if (p) sum += dist(p, points[i]); p = points[i]; }
-    return end && p ? sum + dist(p, end) : sum;
-  };
-  let route = order, length = cost(route), better = true;
-  for (let round = 0; better && round < 30; round++) {
-    better = false;
-    const attempt = o => { const l = cost(o); if (l < length - 0.5) { route = o; length = l; better = true; } };
-    for (let i = 0; i < route.length - 1; i++)
-      for (let j = i + 1; j < route.length; j++)
-        attempt([...route.slice(0, i), ...route.slice(i, j + 1).reverse(), ...route.slice(j + 1)]);
-    for (let size = 1; size <= 3; size++)
-      for (let i = 0; i + size <= route.length; i++)
-        for (let j = 0; j <= route.length - size; j++) {
-          if (j === i) continue;
-          const rest = [...route.slice(0, i), ...route.slice(i + size)];
-          attempt([...rest.slice(0, j), ...route.slice(i, i + size), ...rest.slice(j)]);
-        }
+  first.push(E);
+  let route = improve(first), length = cost(route);
+  const until = Date.now() + budget;
+  for (let idle = 0; n > 3 && idle < 40 * n && Date.now() < until; idle++) {
+    let next;
+    if (n < 8 || idle % 2) {   // take a random run out and put it elsewhere
+      next = route.slice(1, -1);
+      const size = 1 + random(Math.min(n - 1, 12)), run = next.splice(random(n - size + 1), size);
+      next.splice(random(next.length + 1), 0, ...run);
+      next = [S, ...next, E];
+    } else {                   // swap two neighbouring runs, keeping their direction
+      const reach = Math.max(2, Math.min(30, Math.floor(n / 2)));
+      const a = 1 + random(n - 2), b = a + 1 + random(Math.min(reach, n - a - 1)), c = b + 1 + random(Math.min(reach, n + 1 - b - 1));
+      next = [...route.slice(0, a), ...route.slice(b, c), ...route.slice(a, b), ...route.slice(c)];
+    }
+    const l = cost(improve(next));
+    if (l < length - 1e-7) { route = next; length = l; idle = -1; }
   }
-  return { order: route, length };
+  return { order: route.slice(1, -1), length };
 }
 
 /* ---------- road travel times (openrouteservice, with the driver's own free key) ---------- */
@@ -144,46 +184,83 @@ function orderPoints(points, start, end, dist = meters) {
 const ORS = "https://api.heigit.org/openrouteservice/v2/matrix/driving-car";
 const PAIRS = 3500;   // most origin × destination pairs in one request
 
-// Times and distances between all points. Only coordinates are sent.
-async function roadMatrix(points, key) {
-  const locations = points.map(p => [p[1], p[0]]);
-  const size = Math.max(1, Math.floor(PAIRS / points.length));
-  const durations = [], distances = [];
-  for (let from = 0; from < points.length; from += size) {
-    const sources = points.map((p, i) => i).slice(from, from + size);
-    let res;
-    try {
-      res = await fetch(ORS, { method: "POST", headers: { Authorization: key, "Content-Type": "application/json" },
-        body: JSON.stringify({ locations, sources, metrics: ["duration", "distance"] }), signal: AbortSignal.timeout(30000) });
-    } catch (e) { throw new Error("אין חיבור לשירות זמני הנסיעה"); }
-    if (res.status === 401 || res.status === 403) throw new Error("המפתח לא התקבל, בדוק שהעתקת אותו במלואו");
-    if (res.status === 429) throw new Error("המכסה של שירות זמני הנסיעה נגמרה כרגע");
-    if (!res.ok) throw new Error(`שירות זמני הנסיעה החזיר שגיאה ${res.status}`);
-    const data = await res.json();
-    if (!data.durations || data.durations.length !== sources.length) throw new Error("תשובה לא תקינה משירות זמני הנסיעה");
-    durations.push(...data.durations);
-    distances.push(...(data.distances || []));
-  }
-  return { durations, distances };
+const spot = p => p[0].toFixed(4) + "," + p[1].toFixed(4);   // about 10 m: the same building
+let quota = null;   // requests left today, as the service reports
+
+async function askMatrix(from, to, key) {
+  let res;
+  try {
+    res = await fetch(ORS, { method: "POST", headers: { Authorization: key, "Content-Type": "application/json" },
+      body: JSON.stringify({ locations: [...from, ...to].map(p => [p[1], p[0]]), sources: from.map((p, i) => i),
+        destinations: to.map((p, i) => from.length + i), metrics: ["duration", "distance"] }), signal: AbortSignal.timeout(30000) });
+  } catch (e) { throw new Error("אין חיבור לשירות זמני הנסיעה"); }
+  if (res.status === 401 || res.status === 403) throw new Error("המפתח לא התקבל, בדוק שהעתקת אותו במלואו");
+  if (res.status === 429) throw new Error("המכסה של שירות זמני הנסיעה נגמרה כרגע");
+  if (!res.ok) throw new Error(`שירות זמני הנסיעה החזיר שגיאה ${res.status}`);
+  const left = res.headers.get("x-ratelimit-remaining");
+  if (left !== null) quota = +left;
+  const data = await res.json();
+  if (!data.durations || data.durations.length !== from.length) throw new Error("תשובה לא תקינה משירות זמני הנסיעה");
+  return data;
 }
 
-// Order by driving time. A pair the service cannot route gets an estimate from the straight line.
+// Times and distances for every leg the route could use. What was already received is kept on the
+// phone for a month, so only new places are asked about. Only coordinates are sent.
+async function roadTimes(from, to, key) {
+  const month = 30 * 24 * 3600 * 1000;
+  let saved = await get("times");
+  if (!saved || Date.now() - saved.since > month || Object.keys(saved.pairs).length > 60000) saved = { since: Date.now(), pairs: {} };
+  const unique = list => [...new Map(list.map(p => [spot(p), p])).values()];
+  const sources = unique(from), targets = unique(to);
+  const groups = new Map();   // sources that miss the same destinations go in one request
+  for (const a of sources) {
+    const need = targets.filter(b => spot(a) !== spot(b) && !saved.pairs[spot(a) + ">" + spot(b)]);
+    if (!need.length) continue;
+    const id = need.map(spot).join(";");
+    if (!groups.has(id)) groups.set(id, { from: [], to: need });
+    groups.get(id).from.push(a);
+  }
+  // many nearly equal groups cost more requests than one full table
+  const size = (f, t) => Math.ceil(f / Math.max(1, Math.floor(PAIRS / t)));
+  let jobs = [...groups.values()];
+  if (jobs.length > 1) {
+    const every = [...new Set(jobs.flatMap(j => j.from))], wanted = unique(jobs.flatMap(j => j.to));
+    if (size(every.length, wanted.length) < jobs.reduce((n, j) => n + size(j.from.length, j.to.length), 0)) jobs = [{ from: every, to: wanted }];
+  }
+  let requests = 0;
+  try {
+    for (const job of jobs) {
+      const step = Math.max(1, Math.floor(PAIRS / job.to.length));
+      for (let i = 0; i < job.from.length; i += step) {
+        const part = job.from.slice(i, i + step), data = await askMatrix(part, job.to, key);
+        requests++;
+        part.forEach((a, y) => job.to.forEach((b, x) => {
+          saved.pairs[spot(a) + ">" + spot(b)] = [data.durations[y][x], data.distances?.[y]?.[x] ?? null];
+        }));
+      }
+    }
+  } finally { if (requests) await put("times", saved); }
+  return { requests, leg: (a, b) => spot(a) === spot(b) ? [0, 0] : saved.pairs[spot(a) + ">" + spot(b)] || [null, null] };
+}
+
+// Order by driving time. A leg the service cannot route gets an estimate from the straight line.
 async function orderByRoad(points, start, end, key) {
-  const all = [start, ...points, end].filter(Boolean).map((p, i) => Object.assign([p[0], p[1]], { i }));
-  const { durations, distances } = await roadMatrix(all, key);
+  const { leg, requests } = await roadTimes([start, ...points].filter(Boolean), [...points, end].filter(Boolean), key);
   let missing = 0;
   const time = (a, b) => {
-    const t = durations[a.i][b.i];
-    return t === null || t === undefined ? meters(a, b) * 1.4 / 8 : t;   // seconds
+    const t = leg(a, b)[0];
+    if (t !== null) return t;
+    return meters(a, b) * 1.4 / 8;   // seconds
   };
-  for (const a of all) for (const b of all) if (a.i !== b.i && durations[a.i][b.i] == null) missing++;
-  const s = start ? all[0] : null, e = end ? all[all.length - 1] : null;
-  const stops = all.slice(s ? 1 : 0, e ? -1 : undefined);
-  const best = orderPoints(stops, s, e, time);
-  const path = [s, ...best.order.map(i => stops[i]), e].filter(Boolean);
+  const best = orderPoints(points, start, end, time);
+  const path = [start, ...best.order.map(i => points[i]), end].filter(Boolean);
   let km = 0;
-  for (let i = 1; i < path.length; i++) km += (distances[path[i - 1].i]?.[path[i].i] ?? meters(path[i - 1], path[i]) * 1.4) / 1000;
-  return { order: best.order, seconds: best.length, km, missing };
+  for (let i = 1; i < path.length; i++) {
+    const metres = leg(path[i - 1], path[i])[1];
+    if (metres === null) missing++;
+    km += (metres ?? meters(path[i - 1], path[i]) * 1.4) / 1000;
+  }
+  return { order: best.order, seconds: best.length, km, missing, requests };
 }
 
 const minutes = seconds => {
@@ -319,7 +396,8 @@ async function sortRoute(fromHere) {
     renderRoute();
     const how = road
       ? `כ־${minutes(road.seconds)} נסיעה, ${road.km.toFixed(1)} ק״מ (בלי עומסי תנועה ובלי זמן מסירה).` +
-        (road.missing ? " לחלק מהנקודות אין דרך בנתוני השירות, ושם הזמן הוערך לפי מרחק אווירי." : "")
+        (road.requests ? ` בקשות לשירות: ${road.requests}${quota === null ? "" : `, נותרו היום ${quota}`}.` : " בלי בקשה לשירות, הזמנים היו שמורים.") +
+        (road.missing ? " לחלק מהקטעים אין דרך בנתוני השירות, ושם הזמן הוערך לפי מרחק אווירי." : "")
       : `כ־${(best.length / 1000).toFixed(1)} ק״מ בקו אווירי (המרחק בכביש ארוך יותר).` + (why ? ` הסידור לא לפי כבישים: ${why}.` : "");
     message(`${open.length} עצירות סודרו, ${how}` +
             (lost.length ? ` שים לב: ${lost.length} כתובות לא אותרו ואינן בסדר. הן בסוף הרשימה.` : ""));
@@ -449,7 +527,7 @@ $("saveKey").onclick = async () => {
   if (!key) return;
   $("keyState").textContent = "בודק את המפתח…";
   try {
-    await roadMatrix([[32.0853, 34.7818], [32.0684, 34.7647]], key);
+    await askMatrix([[32.0853, 34.7818]], [[32.0684, 34.7647]], key);
     await put("orsKey", key);
     $("orsKey").value = "";
     await showKeyState();
