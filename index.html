@@ -67,14 +67,23 @@ button.small{padding:8px}
 <div id="nav"></div>
 <div id="fix"></div>
 </details>
-<details><summary>גיבוי התיקונים</summary>
-<button id="export">שמור תיקונים לקובץ</button>
-<label>טעינה מקובץ <input type="file" id="import" accept=".json,application/json"></label>
-<p id="backup"></p></details>
+<details id="backupBox"><summary>גיבוי ושמירת תיקונים</summary>
+<p id="syncState"></p>
+<input id="ghToken" type="password" autocomplete="off" placeholder="הדבק כאן את מפתח GitHub">
+<button id="saveToken">בדוק ושמור</button>
+<button id="syncNow" class="second">גבה עכשיו</button>
+<button id="dropToken" class="second">מחק את המפתח מהטלפון</button>
+<p><small>התיקונים (כתובת ונקודה) נשמרים במאגר פרטי שלך ב־GitHub בשם routes-data. שמות, טלפונים, הערות ורשימות לא נשלחים.</small></p>
+<hr>
+<button id="export" class="second">שמור קובץ גיבוי מלא</button>
+<label>שחזור מקובץ <input type="file" id="import" accept=".json,application/json"></label>
+<p id="backup"></p>
+<p><small>הקובץ כולל גם את רשימת ההפצה, עם פרטי הלקוחות. שמור אותו רק במקום פרטי.</small></p></details>
 <p><small>נתוני מפה: © תורמי OpenStreetMap, רישיון ODbL. רחובות: data.gov.il. כתובות: "רשימת כתובות בישראל עם קואורדינטות", התמנון – מידע ציבורי לכל, odata.org.il, רישיון CC BY (עובדה: המרה וסינון). כתובות נוספות: שכבות GIS פומביות של רשויות מקומיות. זמני נסיעה: © openrouteservice.org by HeiGIT, נתוני מפה © תורמי OpenStreetMap.</small></p>
 <script src="fixes.js"></script>
 <script src="files.js"></script>
 <script src="app.js"></script>
 <script src="route.js"></script>
+<script src="sync.js"></script>
 </body>
 </html>

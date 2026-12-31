@@ -1,5 +1,5 @@
 "use strict";
-// Manual corrections: saved on the phone only, and they override the database.
+// Manual corrections override the database. They are saved on the phone, and backed up by sync.js.
 const inIsrael = p => p[0] > 29.4 && p[0] < 33.4 && p[1] > 34.2 && p[1] < 35.9;
 
 function geohash(hash) {
@@ -47,6 +47,8 @@ async function setFix(key, value) {
   const fixes = await loadFixes();
   if (value) fixes[key] = value; else delete fixes[key];
   await put("fixes", fixes);
+  await put("fixStamps", { ...(await get("fixStamps")), [key]: Date.now() });
+  sync();
 }
 
 function button(text, onclick, className) {
@@ -88,20 +90,4 @@ function fixPanel(key, existing) {
         { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
     }, "second"),
     info, pending);
-}
-
-async function exportFixes() {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(await loadFixes())], { type: "application/json" }));
-  a.download = "tikunim.json";
-  a.click();
-}
-
-async function importFixes(file) {
-  try {
-    const data = JSON.parse(await file.text());
-    const good = Object.entries(data).filter(([, p]) => Array.isArray(p) && inIsrael(p));
-    await put("fixes", { ...(await loadFixes()), ...Object.fromEntries(good) });
-    $("backup").textContent = `נטענו ${good.length} תיקונים.`;
-  } catch (e) { $("backup").textContent = "הקובץ לא תקין."; }
 }

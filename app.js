@@ -56,7 +56,7 @@ async function download() {
     }
     await put("manifest", m);   // written last: a partial download never replaces a full one
     const keys = await store("readonly", s => s.getAllKeys());
-    for (const k of keys) if (!["manifest", "fixes", "route", "orsKey", "times"].includes(k) && !k.startsWith(m.version + "/")) await store("readwrite", s => s.delete(k));
+    for (const k of keys) if (!["manifest", "fixes", "route", "orsKey", "times", "fixStamps", "ghToken"].includes(k) && !k.startsWith(m.version + "/")) await store("readwrite", s => s.delete(k));
     await refresh();
     $("out").textContent = `ההורדה נמשכה ${((performance.now() - started) / 1000).toFixed(1)} שניות.`;
   } catch (e) {
@@ -228,6 +228,4 @@ async function lookup() {
 $("dl").onclick = download;
 $("go").onclick = lookup;
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
-$("export").onclick = exportFixes;
-$("import").onchange = e => e.target.files[0] && importFixes(e.target.files[0]);
 refresh().catch(e => $("status").textContent = "המאגר פגום, הורד מחדש. " + e.message);
