@@ -31,7 +31,10 @@ async function unpack(buf) {
 
 async function refresh() {
   const m = await get("manifest");
+  document.body.classList.toggle("has-db", !!m);
+  $("dbBox").open = !m;
   if (!m) { $("status").textContent = "המאגר עוד לא הורד."; return; }
+  $("dl").textContent = "הורד מחדש את המאגר";
   core = await unpack(await get(m.version + "/core.gz"));
   houseCache.clear();
   $("status").textContent = `מאגר ${m.version}: ${(m.bytes / 1e6).toFixed(1)}MB, ${m.points.toLocaleString("he")} מספרי בית, ${m.cities.toLocaleString("he")} יישובים.`;
@@ -41,6 +44,7 @@ async function refresh() {
 
 async function download() {
   $("dl").disabled = true;
+  document.body.classList.add("loading");
   const started = performance.now();
   try {
     if (navigator.storage && navigator.storage.persist) await navigator.storage.persist();
@@ -63,6 +67,7 @@ async function download() {
     $("status").textContent = "ההורדה נכשלה: " + e.message + ". נסה שוב.";
   }
   $("dl").disabled = false;
+  document.body.classList.remove("loading");
 }
 
 // "97 כניסה ב", "97-ב", "97B" and "97ב" are the same house number.

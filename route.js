@@ -257,6 +257,7 @@ async function loadRoute() {
   $("defcity").value = route.city;
   $("start").value = route.start; $("startText").value = route.startText;
   $("end").value = route.end; $("endText").value = route.endText;
+  $("listBox").open = !route.stops.length;
   await refreshRoute();
 }
 
@@ -293,6 +294,7 @@ async function addList() {
   }
   await saveRoute();
   renderRoute();
+  $("listBox").open = false;
   const bad = route.stops.filter(s => !s.point).length;
   const skipped = all.length - lines.length;
   message(`${route.stops.length} כתובות. ${bad ? bad + " לא אותרו, בדוק אותן לפני הסידור." : "כולן אותרו."}` +
@@ -303,22 +305,26 @@ const phonesIn = text => (String(text || "").match(/(?:\+972|\b0)[\d\- ]{7,13}\d
 
 function recipient(s) {
   const box = document.createElement("div");
-  const lines = [s.name && `👤 ${s.name}`, s.hood && `שכונה: ${s.hood}`, s.note && `📝 ${s.note}`].filter(Boolean);
-  if (lines.length) {
-    const info = document.createElement("small");
-    info.className = "who";
-    info.textContent = lines.join("\n");
-    box.append(info);
-  }
-  for (const phone of phonesIn(s.phone)) {
-    const a = document.createElement("a");
-    a.className = "nav second";
-    a.href = "tel:" + phone.replace(/[^\d+]/g, "");
-    a.textContent = `📞 התקשר ${phone}`;
-    box.append(a);
-  }
+  box.className = "who";
+  const add = (text, cls) => {
+    if (!text) return;
+    const line = document.createElement("div");
+    line.className = cls; line.textContent = text;
+    box.append(line);
+  };
+  add([s.name, s.hood && `שכונה: ${s.hood}`].filter(Boolean).join(", "), "name");
+  add(s.note, "note");   // a door code must not be missed
   return box;
 }
+
+const phoneLinks = s => phonesIn(s.phone).map(phone => {
+  const a = document.createElement("a");
+  a.className = "nav second";
+  a.href = "tel:" + phone.replace(/[^\d+]/g, "");
+  a.textContent = "התקשר";
+  a.title = phone;
+  return a;
+});
 
 const message = text => { $("routeMsg").textContent = text; };
 
@@ -451,21 +457,36 @@ async function deepCheck() {
   } catch (e) { endDeep(); say(e.message); }
 }
 
+const openCards = new Set();   // cards whose "more" part was left open
+
 function renderRoute() {
   const box = $("stops");
   box.textContent = "";
   $("routeTools").hidden = !route.stops.length;
-  let number = 0;
+  $("deepBox").hidden = $("clear").hidden = !route.stops.length;
+  const delivered = route.stops.filter(s => s.done).length;
+  $("count").textContent = `נמסרו ${delivered} מתוך ${route.stops.length}`;
+  $("delivered").value = route.stops.length ? delivered / route.stops.length : 0;
+  let number = 0, next = true;
   route.stops.forEach((s, i) => {
     const card = document.createElement("div");
     card.className = `stop ${s.done ? "done" : s.kind}`;
-    const title = document.createElement("b");
+    if (!s.done && s.point && next) { card.classList.add("next"); next = false; }
+    const head = document.createElement("div"), plate = document.createElement("span"), title = document.createElement("div");
+    head.className = "head";
+    plate.className = "plate";
+    plate.textContent = s.done ? "✓" : s.point ? ++number : "✗";
+    title.className = "title";
     const known = s.city && (s.point || s.choose);   // not located: show the line as it was written
-    title.textContent = `${s.done ? "✓" : s.point ? ++number + "." : "✗"} ${known ? addressText(s.street, s.num, s.city) : s.text}`;
-    const info = document.createElement("small");
-    info.textContent = `${s.label}\nבמקור: ${s.text}` +
-      (s.estimatedFrom && !s.done ? `\n⚠ זמן הנסיעה מ${s.estimatedFrom} אל כאן הוא הערכה בלבד.` : "");
-    card.append(title, recipient(s), info);
+    title.textContent = known ? addressText(s.street, s.num, s.city) : s.text;
+    if (!s.done && s.kind !== "ok") {
+      const flag = document.createElement("span");
+      flag.className = "flag";
+      flag.textContent = s.label;
+      title.append(flag);
+    }
+    head.append(plate, title);
+    card.append(head, recipient(s));
     const change = async fn => { fn(); await saveRoute(); renderRoute(); };
     if (!s.done && s.choose)
       for (const name of s.choose.names.slice(0, 8))
@@ -474,10 +495,28 @@ function renderRoute() {
           await resolveStop(s, await loadFixes());
           await change(() => {});
         }, "second small"));
-    if (!s.done && s.city) navLinks(card, addressText(s.street, s.num, s.city), s.point, s.fixed);
+
+    // the two things done at every door are big; everything else is under "more"
+    const links = document.createElement("div");
+    if (!s.done && s.city) navLinks(links, addressText(s.street, s.num, s.city), s.point, s.fixed);
+    const main = document.createElement("div");
+    main.className = "row";
+    const waze = links.firstElementChild;
+    if (waze) { waze.title = waze.textContent; waze.textContent = "נווט"; waze.className = "nav"; main.append(waze); }
+    main.append(button(s.done ? "בטל נמסר" : "נמסר", () => change(() => { s.done = !s.done; }), s.done || waze ? "second" : ""));
+    if (!s.done) main.append(...phoneLinks(s));
+
+    const more = document.createElement("details");
+    more.className = "more";
+    more.open = openCards.has(s.id);
+    more.ontoggle = () => more.open ? openCards.add(s.id) : openCards.delete(s.id);
+    const summary = document.createElement("summary"), info = document.createElement("small");
+    summary.textContent = "עוד";
+    info.textContent = [s.kind === "ok" && s.label, `במקור: ${s.text}`, s.phone && `טלפון: ${s.phone}`,
+      s.estimatedFrom && !s.done && `⚠ זמן הנסיעה מ${s.estimatedFrom} אל כאן הוא הערכה בלבד.`].filter(Boolean).join("\n");
+    links.querySelectorAll("a").forEach(a => a.className = "nav second");
     const row = document.createElement("div");
     row.className = "row";
-    row.append(button(s.done ? "בטל נמסר" : "נמסר", () => change(() => { s.done = !s.done; })));
     if (!s.done) {
       const move = d => change(() => {
         route.stops.splice(i + d, 0, ...route.stops.splice(i, 1));
@@ -499,7 +538,8 @@ function renderRoute() {
         }, "second"));
     }
     row.append(button("הסר", () => confirm("להסיר את העצירה?") && change(() => route.stops.splice(i, 1)), "second"));
-    card.append(row);
+    more.append(summary, info, links, row);
+    card.append(main, more);
     box.append(card);
   });
 }
