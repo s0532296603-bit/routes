@@ -60,6 +60,16 @@ button.small{padding:8px}
 <button id="deep" class="second">בדיקה מעמיקה</button>
 <p id="deepMsg"></p>
 <p><small>אחרי ״סדר מסלול״: ממשיך לחפש מסלול קצר יותר ושומר כל שיפור. השאר את האתר פתוח על המסך. אפשר לעצור בכל רגע.</small></p>
+<button id="traffic" class="second">בדוק עומסים</button>
+<div id="trafficResult" style="white-space:pre-wrap"></div>
+<details id="trafficBox"><summary>הגדרות בדיקת עומסים (מפתח Google)</summary>
+<p><small>צריך מפתח API של Google Routes מחשבון שלך, עם חיוב מופעל. כדי לא לשלם, הגדר ב־Google תקרה יומית של 150 בקשות ל־Routes API. המפתח נשמר רק בטלפון הזה. ל־Google נשלחות רק נקודות המיקום, כולל המיקום שלך.</small></p>
+<p id="gKeyState"></p>
+<input id="gKey" autocomplete="off" placeholder="מפתח API" dir="ltr">
+<button id="saveGKey" class="second">שמור מפתח</button>
+<button id="dropGKey" class="second">מחק מפתח</button>
+<label>דקות מסירה ממוצעות בעצירה <input id="service" type="number" min="0" max="60" value="3" inputmode="numeric"></label>
+</details>
 <button id="resort" class="second">סדר מחדש את מה שנשאר, מהמקום שאני בו</button>
 <button id="clear" class="second">נקה את הרשימה</button>
 </div>
@@ -91,6 +101,7 @@ button.small{padding:8px}
 <script src="app.js"></script>
 <script src="opt.js"></script>
 <script src="route.js"></script>
+<script src="traffic.js"></script>
 <script src="sync.js"></script>
 </body>
 </html>
