@@ -7,4 +7,4 @@ jobs:
       - uses: actions/checkout@v4
       - run: pip install openpyxl osmium
       - run: pip install osmium
-      - run: node ptest.js
+      - run: bash cors.sh
