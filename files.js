@@ -36,7 +36,10 @@ async function xlsxRows(buf) {
       const letters = (c.getAttribute("r") || "").replace(/\d/g, "");
       const column = letters ? [...letters].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1 : i;
       const type = c.getAttribute("t"), value = all(c, "v")[0];
-      cells[column] = type === "inlineStr" ? textOf(c) : !value ? "" : type === "s" ? strings[+value.textContent] : value.textContent;
+      let text = type === "inlineStr" ? textOf(c) : !value ? "" : type === "s" ? strings[+value.textContent] : value.textContent;
+      // Google Sheets stores 5 as "5.0", long numbers as "5.0E8": write them as the number they are
+      if (value && (!type || type === "n") && text.trim() && Number.isFinite(Number(text))) text = String(Number(text));
+      cells[column] = text;
     });
     return Array.from(cells, x => String(x || "").replace(/\s+/g, " ").trim());
   });
@@ -114,7 +117,8 @@ function entriesFrom(rows, map) {
       const street = [part(map.street), part(map.num)].filter(Boolean).join(" "), city = part(map.city);
       line = [street, city && !street.includes(city) ? city : ""].filter(Boolean).join(", ");
     }
-    return { line: line.trim(), name: part(map.name), phone: part(map.phone), note: part(map.note), hood: part(map.hood) };
+    const phone = part(map.phone).replace(/^([2-9]\d{7,8})$/, "0$1");   // a number cell loses the leading zero
+    return { line: line.trim(), name: part(map.name), phone, note: part(map.note), hood: part(map.hood) };
   }).filter(e => e.line);
 }
 
