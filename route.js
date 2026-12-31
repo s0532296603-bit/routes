@@ -107,19 +107,19 @@ function parseAddress(line, defaultCity) {
 const meters = (a, b) => Math.hypot((a[0] - b[0]) * 111000, (a[1] - b[1]) * 94500);
 
 // Nearest neighbour, then reversing and moving short runs while that shortens the way. Straight lines only.
-function orderPoints(points, start, end) {
+function orderPoints(points, start, end, dist = meters) {
   const left = points.map((p, i) => i), order = [];
   let at = start || (left.length ? points[left[0]] : null);
   while (left.length) {
     let best = 0;
-    for (let i = 1; i < left.length; i++) if (meters(at, points[left[i]]) < meters(at, points[left[best]])) best = i;
+    for (let i = 1; i < left.length; i++) if (dist(at, points[left[i]]) < dist(at, points[left[best]])) best = i;
     const [next] = left.splice(best, 1);
     order.push(next); at = points[next];
   }
   const cost = o => {
     let sum = 0, p = start;
-    for (const i of o) { if (p) sum += meters(p, points[i]); p = points[i]; }
-    return end && p ? sum + meters(p, end) : sum;
+    for (const i of o) { if (p) sum += dist(p, points[i]); p = points[i]; }
+    return end && p ? sum + dist(p, end) : sum;
   };
   let route = order, length = cost(route), better = true;
   for (let round = 0; better && round < 30; round++) {
@@ -138,6 +138,58 @@ function orderPoints(points, start, end) {
   }
   return { order: route, length };
 }
+
+/* ---------- road travel times (openrouteservice, with the driver's own free key) ---------- */
+
+const ORS = "https://api.heigit.org/openrouteservice/v2/matrix/driving-car";
+const PAIRS = 3500;   // most origin × destination pairs in one request
+
+// Times and distances between all points. Only coordinates are sent.
+async function roadMatrix(points, key) {
+  const locations = points.map(p => [p[1], p[0]]);
+  const size = Math.max(1, Math.floor(PAIRS / points.length));
+  const durations = [], distances = [];
+  for (let from = 0; from < points.length; from += size) {
+    const sources = points.map((p, i) => i).slice(from, from + size);
+    let res;
+    try {
+      res = await fetch(ORS, { method: "POST", headers: { Authorization: key, "Content-Type": "application/json" },
+        body: JSON.stringify({ locations, sources, metrics: ["duration", "distance"] }), signal: AbortSignal.timeout(30000) });
+    } catch (e) { throw new Error("אין חיבור לשירות זמני הנסיעה"); }
+    if (res.status === 401 || res.status === 403) throw new Error("המפתח לא התקבל, בדוק שהעתקת אותו במלואו");
+    if (res.status === 429) throw new Error("המכסה של שירות זמני הנסיעה נגמרה כרגע");
+    if (!res.ok) throw new Error(`שירות זמני הנסיעה החזיר שגיאה ${res.status}`);
+    const data = await res.json();
+    if (!data.durations || data.durations.length !== sources.length) throw new Error("תשובה לא תקינה משירות זמני הנסיעה");
+    durations.push(...data.durations);
+    distances.push(...(data.distances || []));
+  }
+  return { durations, distances };
+}
+
+// Order by driving time. A pair the service cannot route gets an estimate from the straight line.
+async function orderByRoad(points, start, end, key) {
+  const all = [start, ...points, end].filter(Boolean).map((p, i) => Object.assign([p[0], p[1]], { i }));
+  const { durations, distances } = await roadMatrix(all, key);
+  let missing = 0;
+  const time = (a, b) => {
+    const t = durations[a.i][b.i];
+    return t === null || t === undefined ? meters(a, b) * 1.4 / 8 : t;   // seconds
+  };
+  for (const a of all) for (const b of all) if (a.i !== b.i && durations[a.i][b.i] == null) missing++;
+  const s = start ? all[0] : null, e = end ? all[all.length - 1] : null;
+  const stops = all.slice(s ? 1 : 0, e ? -1 : undefined);
+  const best = orderPoints(stops, s, e, time);
+  const path = [s, ...best.order.map(i => stops[i]), e].filter(Boolean);
+  let km = 0;
+  for (let i = 1; i < path.length; i++) km += (distances[path[i - 1].i]?.[path[i].i] ?? meters(path[i - 1], path[i]) * 1.4) / 1000;
+  return { order: best.order, seconds: best.length, km, missing };
+}
+
+const minutes = seconds => {
+  const m = Math.round(seconds / 60);
+  return m < 60 ? `${m} דקות` : `${Math.floor(m / 60)} שעות ו־${m % 60} דקות`;
+};
 
 /* ---------- screen ---------- */
 
@@ -255,12 +307,21 @@ async function sortRoute(fromHere) {
     const done = route.stops.filter(s => s.done);
     const open = route.stops.filter(s => !s.done && s.point), lost = route.stops.filter(s => !s.done && !s.point);
     if (!open.length) return message("אין עצירות מאותרות לסידור.");
-    const best = orderPoints(open.map(s => s.point), start, end);
+    const points = open.map(s => s.point), key = await get("orsKey");
+    let road = null, why = "";
+    if (key) {
+      message("מקבל זמני נסיעה…");
+      try { road = await orderByRoad(points, start, end, key); } catch (e) { why = e.message; }
+    }
+    const best = road || orderPoints(points, start, end);
     route.stops = [...done, ...best.order.map(i => open[i]), ...lost];
-    route.total = best.length;
     await saveRoute();
     renderRoute();
-    message(`${open.length} עצירות סודרו, כ־${(best.length / 1000).toFixed(1)} ק״מ בקו אווירי (המרחק בכביש ארוך יותר).` +
+    const how = road
+      ? `כ־${minutes(road.seconds)} נסיעה, ${road.km.toFixed(1)} ק״מ (בלי עומסי תנועה ובלי זמן מסירה).` +
+        (road.missing ? " לחלק מהנקודות אין דרך בנתוני השירות, ושם הזמן הוערך לפי מרחק אווירי." : "")
+      : `כ־${(best.length / 1000).toFixed(1)} ק״מ בקו אווירי (המרחק בכביש ארוך יותר).` + (why ? ` הסידור לא לפי כבישים: ${why}.` : "");
+    message(`${open.length} עצירות סודרו, ${how}` +
             (lost.length ? ` שים לב: ${lost.length} כתובות לא אותרו ואינן בסדר. הן בסוף הרשימה.` : ""));
   } catch (e) { message(e.message); }
 }
@@ -380,4 +441,20 @@ $("file").onchange = async e => {
   } catch (err) { message("לא הצלחתי לקרוא את הקובץ: " + err.message); }
   e.target.value = "";
 };
+const showKeyState = async () => {
+  $("keyState").textContent = await get("orsKey") ? "מפתח שמור. הסידור לפי זמני נסיעה." : "אין מפתח. הסידור לפי מרחק אווירי.";
+};
+$("saveKey").onclick = async () => {
+  const key = $("orsKey").value.trim();
+  if (!key) return;
+  $("keyState").textContent = "בודק את המפתח…";
+  try {
+    await roadMatrix([[32.0853, 34.7818], [32.0684, 34.7647]], key);
+    await put("orsKey", key);
+    $("orsKey").value = "";
+    await showKeyState();
+  } catch (e) { $("keyState").textContent = e.message + ". המפתח לא נשמר."; }
+};
+$("dropKey").onclick = async () => { await put("orsKey", ""); await showKeyState(); };
+showKeyState();
 if (core) loadRoute();

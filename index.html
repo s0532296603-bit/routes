@@ -44,6 +44,13 @@ button.small{padding:8px}
 <input id="startText" placeholder="כתובת יציאה (אם בחרת ״כתובת״)">
 <label>נקודת סיום<select id="end"><option value="last">בעצירה האחרונה</option><option value="start">חזרה לנקודת היציאה</option><option value="address">כתובת אחרת</option></select></label>
 <input id="endText" placeholder="כתובת סיום (אם בחרת ״כתובת אחרת״)">
+<details id="roads"><summary>זמני נסיעה בכבישים (מפתח אישי חינמי)</summary>
+<p id="keyState"></p>
+<input id="orsKey" type="password" autocomplete="off" placeholder="הדבק כאן את המפתח">
+<button id="saveKey">בדוק ושמור</button>
+<button id="dropKey" class="second">מחק את המפתח</button>
+<p><small>נרשמים ב־<a href="https://openrouteservice.org" target="_blank" rel="noopener">openrouteservice.org</a> ומעתיקים את המפתח (API key). המפתח נשמר רק בטלפון הזה. לשירות נשלחות רק נקודות המיקום, כולל נקודת היציאה, בלי שמות, טלפונים או הערות.</small></p>
+</details>
 <button id="sort">סדר מסלול</button>
 <p id="routeMsg"></p>
 <div id="routeTools" hidden>
@@ -64,7 +71,7 @@ button.small{padding:8px}
 <button id="export">שמור תיקונים לקובץ</button>
 <label>טעינה מקובץ <input type="file" id="import" accept=".json,application/json"></label>
 <p id="backup"></p></details>
-<p><small>נתוני מפה: © תורמי OpenStreetMap, רישיון ODbL. רחובות: data.gov.il. כתובות: "רשימת כתובות בישראל עם קואורדינטות", התמנון – מידע ציבורי לכל, odata.org.il, רישיון CC BY (עובדה: המרה וסינון). כתובות נוספות: שכבות GIS פומביות של רשויות מקומיות.</small></p>
+<p><small>נתוני מפה: © תורמי OpenStreetMap, רישיון ODbL. רחובות: data.gov.il. כתובות: "רשימת כתובות בישראל עם קואורדינטות", התמנון – מידע ציבורי לכל, odata.org.il, רישיון CC BY (עובדה: המרה וסינון). כתובות נוספות: שכבות GIS פומביות של רשויות מקומיות. זמני נסיעה: © openrouteservice.org by HeiGIT, נתוני מפה © תורמי OpenStreetMap.</small></p>
 <script src="fixes.js"></script>
 <script src="files.js"></script>
 <script src="app.js"></script>
