@@ -34,8 +34,12 @@ summary::after{content:"+";font-size:1.4rem;color:var(--soft);line-height:1}
 details[open]>summary::after{content:"−"}
 summary::-webkit-details-marker{display:none}
 details[open]>summary{margin-bottom:8px}
-.has-db #dbBox{order:8}
-#credits{order:9}
+#settings{display:none;flex-direction:column;gap:12px}
+.settings #settings{display:flex}
+.settings>:not(header):not(#settings){display:none}
+h2{font-size:1.2rem;margin:0}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#gear{width:48px;flex:none;margin:0;padding:0;display:grid;place-items:center;background:transparent;border-color:transparent;color:var(--on-blue)}
 progress{width:100%;accent-color:var(--blue)}
 .has-db:not(.loading) #bar{display:none}
 #ends{display:grid;grid-template-columns:1fr 1fr;gap:0 8px}
@@ -78,7 +82,9 @@ button.small{min-height:44px}
 </style>
 </head>
 <body>
-<header><h1>מסלולי הפצה</h1></header>
+<header><h1>מסלולי הפצה</h1>
+<button id="gear" aria-label="הגדרות"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+</header>
 <details id="dbBox" class="panel" open><summary>מאגר הכתובות</summary>
 <p id="status">בודק את המאגר…</p>
 <progress id="bar" max="1" value="0"></progress>
@@ -117,13 +123,6 @@ button.small{min-height:44px}
 <p id="deepMsg"></p>
 </details>
 <button id="clear" class="second">נקה את הרשימה</button>
-<details id="roads" class="panel"><summary>זמני נסיעה בכבישים (מפתח אישי חינמי)</summary>
-<p id="keyState"></p>
-<input id="orsKey" type="password" autocomplete="off" placeholder="הדבק כאן את המפתח">
-<button id="saveKey">בדוק ושמור</button>
-<button id="dropKey" class="second">מחק את המפתח</button>
-<p><small>נרשמים ב־<a href="https://openrouteservice.org" target="_blank" rel="noopener">openrouteservice.org</a> ומעתיקים את המפתח (API key). המפתח נשמר רק בטלפון הזה. לשירות נשלחות רק נקודות המיקום, כולל נקודת היציאה, בלי שמות, טלפונים או הערות.</small></p>
-</details>
 <details id="single" class="panel"><summary>בדיקת כתובת ותיקון מיקום</summary>
 <input id="city" placeholder="יישוב">
 <input id="street" placeholder="רחוב (אפשר להשאיר ריק ביישוב בלי רחובות)">
@@ -132,6 +131,16 @@ button.small{min-height:44px}
 <div id="out"></div>
 <div id="nav"></div>
 <div id="fix"></div>
+</details>
+<div id="settings">
+<h2>הגדרות</h2>
+<button id="closeSettings" class="second">חזרה למסלול</button>
+<details id="roads" class="panel"><summary>זמני נסיעה בכבישים (מפתח חינמי)</summary>
+<p id="keyState"></p>
+<input id="orsKey" type="password" autocomplete="off" placeholder="הדבק כאן את המפתח">
+<button id="saveKey">בדוק ושמור</button>
+<button id="dropKey" class="second">מחק את המפתח</button>
+<p><small>נרשמים ב־<a href="https://openrouteservice.org" target="_blank" rel="noopener">openrouteservice.org</a> ומעתיקים את המפתח (API key). המפתח נשמר רק בטלפון הזה. לשירות נשלחות רק נקודות המיקום, כולל נקודת היציאה, בלי שמות, טלפונים או הערות.</small></p>
 </details>
 <details id="backupBox" class="panel"><summary>גיבוי ושמירת תיקונים</summary>
 <p id="syncState"></p>
@@ -146,6 +155,23 @@ button.small{min-height:44px}
 <p id="backup"></p>
 <p><small>הקובץ כולל גם את רשימת ההפצה, עם פרטי הלקוחות. שמור אותו רק במקום פרטי.</small></p></details>
 <p id="credits"><small>נתוני מפה: © תורמי OpenStreetMap, רישיון ODbL. רחובות: data.gov.il. כתובות: "רשימת כתובות בישראל עם קואורדינטות", התמנון – מידע ציבורי לכל, odata.org.il, רישיון CC BY (עובדה: המרה וסינון). כתובות נוספות: שכבות GIS פומביות של רשויות מקומיות. זמני נסיעה: © openrouteservice.org by HeiGIT, נתוני מפה © תורמי OpenStreetMap.</small></p>
+</div>
+<script>
+// Settings is a screen of its own; the phone's back button closes it.
+{
+  const show = () => { document.body.classList.toggle("settings", location.hash === "#settings"); scrollTo(0, 0); };
+  let opened = false;
+  document.getElementById("gear").onclick = () => {
+    if (location.hash === "#settings") return close();
+    opened = true; location.hash = "settings";
+  };
+  const close = () => { if (opened) { opened = false; history.back(); } else { history.replaceState(null, "", location.pathname); show(); } };
+  document.getElementById("closeSettings").onclick = close;
+  addEventListener("hashchange", show);
+  addEventListener("popstate", show);
+  show();
+}
+</script>
 <script src="fixes.js"></script>
 <script src="files.js"></script>
 <script src="app.js"></script>

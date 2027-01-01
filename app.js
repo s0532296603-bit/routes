@@ -33,6 +33,8 @@ async function refresh() {
   const m = await get("manifest");
   document.body.classList.toggle("has-db", !!m);
   $("dbBox").open = !m;
+  if (m) $("closeSettings").after($("dbBox"));
+  else document.querySelector("header").after($("dbBox"));
   if (!m) { $("status").textContent = "המאגר עוד לא הורד."; return; }
   $("dl").textContent = "הורד מחדש את המאגר";
   core = await unpack(await get(m.version + "/core.gz"));
