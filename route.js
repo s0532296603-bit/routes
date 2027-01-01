@@ -292,14 +292,21 @@ async function addList() {
     await parseStop(stop, fixes);
     route.stops.push(stop);
   }
+  // what needs attention comes first: not found, then found only partly
+  route.stops.sort((a, b) => rank(a) - rank(b));
+  route.review = true;   // until the route is sorted
   await saveRoute();
   renderRoute();
   $("listBox").open = false;
-  const bad = route.stops.filter(s => !s.point).length;
+  const count = n => route.stops.filter(s => rank(s) === n).length;
   const skipped = all.length - lines.length;
-  message(`${route.stops.length} כתובות. ${bad ? bad + " לא אותרו, בדוק אותן לפני הסידור." : "כולן אותרו."}` +
-          (skipped ? ` ${skipped} שורות בלי מספר ובלי יישוב דולגו.` : ""));
+  message(`${route.stops.length} כתובות. ` +
+    (count(0) + count(1) ? `${count(0)} לא נמצאו ו־${count(1)} לבדיקה. הן מופיעות ראשונות, בדוק אותן לפני הסידור.` : "כולן אותרו.") +
+    (skipped ? ` ${skipped} שורות בלי מספר ובלי יישוב דולגו.` : ""));
+  if (count(0) + count(1)) $("routeTools").scrollIntoView();
 }
+
+const rank = s => !s.point ? 0 : s.kind === "approx" && !s.fixed ? 1 : 2;
 
 const phonesIn = text => (String(text || "").match(/(?:\+972|\b0)[\d\- ]{7,13}\d\b/g) || []).map(p => p.trim());
 
@@ -381,6 +388,7 @@ async function sortRoute(fromHere) {
 
 // Put the stops in the new order. Returns the legs whose time is only an estimate, and marks them.
 function applyOrder(done, ordered, lost, start, end, estimated) {
+  route.review = false;
   route.stops = [...done, ...ordered, ...lost];
   route.stops.forEach(s => delete s.estimatedFrom);
   // "stop 19" is the number on the card
@@ -467,8 +475,15 @@ function renderRoute() {
   const delivered = route.stops.filter(s => s.done).length;
   $("count").textContent = `נמסרו ${delivered} מתוך ${route.stops.length}`;
   $("delivered").value = route.stops.length ? delivered / route.stops.length : 0;
-  let number = 0, next = true;
+  if (route.review) route.stops.sort((a, b) => rank(a) - rank(b));   // a fixed one moves to its new group
+  let number = 0, next = !route.review, group = null;
   route.stops.forEach((s, i) => {
+    if (route.review && rank(s) !== group) {   // a heading over each group, before the first sort
+      group = rank(s);
+      const title = document.createElement("h3");
+      title.textContent = `${["לא נמצאו", "נמצאו חלקית, לבדיקה", "נמצאו"][group]} (${route.stops.filter(x => rank(x) === group).length})`;
+      box.append(title);
+    }
     const card = document.createElement("div");
     card.className = `stop ${s.done ? "done" : s.fixed && s.point ? "fixed" : s.kind}`;
     if (!s.done && s.point && next) { card.classList.add("next"); next = false; }
@@ -520,6 +535,7 @@ function renderRoute() {
     row.className = "row";
     if (!s.done) {
       const move = d => change(() => {
+        route.review = false;   // an order set by hand stays
         route.stops.splice(i + d, 0, ...route.stops.splice(i, 1));
         route.stops.forEach(x => delete x.estimatedFrom);
       });
