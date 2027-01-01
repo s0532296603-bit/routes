@@ -258,6 +258,10 @@ async function loadRoute() {
   $("start").value = route.start; $("startText").value = route.startText;
   $("end").value = route.end; $("endText").value = route.endText;
   $("listBox").open = !route.stops.length;
+  $("depart").value = route.depart || "";
+  $("dwell").value = route.dwell || "2";
+  $("dwellOther").value = route.dwellOther || "";
+  $("dwellOther").hidden = $("dwell").value !== "other";
   await refreshRoute();
 }
 
@@ -281,6 +285,7 @@ async function addList() {
   route.stops = [];
   route.total = null;
   route.ends = null;
+  route.depart = $("depart").value = "";
   endDeep("הבדיקה נעצרה.");
   $("deepMsg").textContent = "";
   const waiting = [...(route.extras || [])];   // details from a table file, matched by the address line
@@ -402,6 +407,51 @@ function applyOrder(done, ordered, lost, start, end, estimated) {
   });
 }
 
+/* ---------- estimated hours ---------- */
+
+const stopMinutes = () => Math.max(0, +($("dwell").value === "other" ? $("dwellOther").value : $("dwell").value) || 0);
+const hour = t => new Date(t).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" });
+
+// When each open stop should be reached, in the order on screen. Uses only times already on the phone.
+// After a delivery was marked, counting restarts from that door and that moment.
+async function showTimes() {
+  const times = {};
+  let finish = "";
+  const open = route.stops.filter(s => !s.done && s.point);
+  if (route.ends && open.length) {
+    const saved = (await get("times"))?.pairs || {};
+    const travel = (a, b) => !a || spot(a) === spot(b) ? 0 : saved[spot(a) + ">" + spot(b)]?.[0] ?? meters(a, b) * 1.4 / 8;
+    const last = route.stops.filter(s => s.done && s.point && Date.now() - s.doneAt < 12 * 3600 * 1000).sort((a, b) => a.doneAt - b.doneAt).pop();
+    let from = last ? last.point : route.ends.start, t = Date.now();
+    if (last) t = last.doneAt;
+    else if (route.depart) t = new Date().setHours(...route.depart.split(":").map(Number), 0, 0);
+    open.forEach((s, i) => {
+      t += travel(from, s.point) * 1000;
+      if (last && !i) t = Math.max(t, Date.now());   // the next door cannot be in the past
+      times[s.id] = `הגעה משוערת ${hour(t)}`;
+      t += stopMinutes() * 60000;
+      from = s.point;
+    });
+    const lost = route.stops.filter(s => !s.done && !s.point).length;
+    finish = `סיום משוער ${hour(t + (route.ends.end ? travel(from, route.ends.end) * 1000 : 0))}` +
+      (lost ? ` (בלי ${lost} כתובות שלא אותרו)` : "");
+  }
+  for (const el of document.querySelectorAll(".eta")) el.textContent = times[el.dataset.id] || "";
+  $("finish").textContent = finish;
+}
+
+function timingChanged() {
+  route.depart = $("depart").value;
+  route.dwell = $("dwell").value;
+  route.dwellOther = $("dwellOther").value;
+  $("dwellOther").hidden = route.dwell !== "other";
+  saveRoute();
+  showTimes();
+}
+for (const id of ["depart", "dwell", "dwellOther"]) $(id).oninput = timingChanged;
+setInterval(showTimes, 60000);
+document.addEventListener("visibilitychange", () => document.hidden || showTimes());
+
 /* ---------- deep check: a long search in the background, starting from the current order ---------- */
 
 let deep = null;   // the running check
@@ -501,6 +551,12 @@ function renderRoute() {
       flag.textContent = s.label;
       title.append(flag);
     }
+    if (!s.done && s.point) {
+      const eta = document.createElement("span");
+      eta.className = "eta";
+      eta.dataset.id = s.id;
+      title.append(eta);
+    }
     head.append(plate, title);
     card.append(head, recipient(s));
     const change = async fn => { fn(); await saveRoute(); renderRoute(); };
@@ -519,7 +575,7 @@ function renderRoute() {
     main.className = "row";
     const waze = links.firstElementChild;
     if (waze) { waze.title = waze.textContent; waze.textContent = "נווט"; waze.className = "nav"; main.append(waze); }
-    main.append(button(s.done ? "בטל נמסר" : "נמסר", () => change(() => { s.done = !s.done; }), s.done || waze ? "second" : ""));
+    main.append(button(s.done ? "בטל נמסר" : "נמסר", () => change(() => { s.done = !s.done; s.doneAt = s.done ? Date.now() : 0; }), s.done || waze ? "second" : ""));
     if (!s.done) main.append(...phoneLinks(s));
 
     const more = document.createElement("details");
@@ -567,6 +623,7 @@ function renderRoute() {
     card.append(more);
     box.append(card);
   });
+  showTimes();
 }
 
 $("addList").onclick = addList;
@@ -575,7 +632,7 @@ $("resort").onclick = () => { endDeep("הבדיקה נעצרה."); sortRoute(tru
 $("deep").onclick = deepCheck;
 $("clear").onclick = async () => {
   if (!confirm("למחוק את כל הרשימה?")) return;
-  route.stops = []; route.extras = []; route.draft = ""; route.total = null; route.home = null; route.ends = null; endDeep(); $("deepMsg").textContent = ""; $("list").value = ""; $("columns").textContent = "";
+  route.stops = []; route.extras = []; route.draft = ""; route.total = null; route.home = null; route.ends = null; route.depart = $("depart").value = ""; endDeep(); $("deepMsg").textContent = ""; $("list").value = ""; $("columns").textContent = "";
   await saveRoute(); renderRoute(); message("");
   $("listBox").open = true;
 };

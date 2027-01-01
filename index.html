@@ -43,7 +43,12 @@ header{display:flex;align-items:center;justify-content:space-between;gap:12px}
 #gear{width:48px;flex:none;margin:0;padding:0;display:grid;place-items:center;background:transparent;border-color:transparent;color:var(--on-blue)}
 progress{width:100%;accent-color:var(--blue)}
 .has-db:not(.loading) #bar{display:none}
-#ends{display:grid;grid-template-columns:1fr 1fr;gap:0 8px}
+#ends,#timing{display:grid;grid-template-columns:1fr 1fr;gap:0 8px;align-items:end}
+#dwellOther{grid-column:1/-1}
+#dwellOther[hidden]{display:none}
+#finish{margin:4px 0;font-weight:700}
+#finish:empty,.eta:empty{display:none}
+.eta{display:block;font-size:1rem;color:var(--link);font-variant-numeric:tabular-nums}
 #startText,#endText{display:none;grid-column:1/-1}
 #ends:has(#start option[value=address]:checked) #startText,#ends:has(#end option[value=address]:checked) #endText{display:block}
 #sort{min-height:56px;font-size:1.15rem}
@@ -108,11 +113,18 @@ button.small{min-height:44px}
 <input id="startText" placeholder="כתובת היציאה">
 <input id="endText" placeholder="כתובת הסיום">
 </div>
+<div id="timing">
+<label>שעת יציאה<input type="time" id="depart"></label>
+<label>זמן בכל עצירה<select id="dwell"><option value="1">דקה</option><option value="2" selected>2 דקות</option><option value="5">5 דקות</option><option value="10">10 דקות</option><option value="other">אחר</option></select></label>
+<input id="dwellOther" type="number" min="0" max="240" inputmode="numeric" placeholder="כמה דקות בכל עצירה?" hidden>
+</div>
+<p><small>שעת יציאה ריקה: החישוב מתחיל מעכשיו.</small></p>
 <button id="sort">סדר מסלול</button>
 <p id="routeMsg"></p>
 </div>
 <div id="routeTools" hidden>
 <p id="count"></p>
+<p id="finish"></p>
 <progress id="delivered" max="1" value="0"></progress>
 <div class="key" aria-label="מקרא צבעי המספרים"><span class="fixed">אימתת בעצמך</span><span>נמצא במאגר</span><span class="approx">לבדיקה</span><span class="fail">לא אותר</span></div>
 <button id="resort" class="second">סדר מחדש את מה שנשאר, מהמקום שאני בו</button>
