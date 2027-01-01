@@ -62,7 +62,7 @@ async function download() {
     }
     await put("manifest", m);   // written last: a partial download never replaces a full one
     const keys = await store("readonly", s => s.getAllKeys());
-    for (const k of keys) if (!["manifest", "fixes", "route", "orsKey", "times", "fixStamps", "ghToken"].includes(k) && !k.startsWith(m.version + "/")) await store("readwrite", s => s.delete(k));
+    for (const k of keys) if (!["manifest", "fixes", "route", "orsKey", "times", "fixStamps", "ghToken", "shapes"].includes(k) && !k.startsWith(m.version + "/")) await store("readwrite", s => s.delete(k));
     await refresh();
     $("out").textContent = `ההורדה נמשכה ${((performance.now() - started) / 1000).toFixed(1)} שניות.`;
   } catch (e) {
