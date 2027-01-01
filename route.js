@@ -470,11 +470,12 @@ function renderRoute() {
   let number = 0, next = true;
   route.stops.forEach((s, i) => {
     const card = document.createElement("div");
-    card.className = `stop ${s.done ? "done" : s.kind}`;
+    card.className = `stop ${s.done ? "done" : s.fixed && s.point ? "fixed" : s.kind}`;
     if (!s.done && s.point && next) { card.classList.add("next"); next = false; }
     const head = document.createElement("div"), plate = document.createElement("span"), title = document.createElement("div");
     head.className = "head";
     plate.className = "plate";
+    plate.title = s.done ? "נמסר" : s.fixed && s.point ? "אימתת בעצמך" : s.kind === "ok" ? "נמצא במאגר" : s.kind === "approx" ? "לבדיקה" : "לא אותר";
     plate.textContent = s.done ? "✓" : s.point ? ++number : "✗";
     title.className = "title";
     const known = s.city && (s.point || s.choose);   // not located: show the line as it was written

@@ -52,9 +52,14 @@ progress{width:100%;accent-color:var(--blue)}
 .stop.done{opacity:.6}
 .head{display:flex;gap:12px;align-items:flex-start}
 /* the stop number, as a house-number plate */
-.plate{flex:none;min-width:52px;height:52px;padding:0 6px;border-radius:8px;background:var(--blue);color:var(--on-blue);display:grid;place-items:center;font-size:1.6rem;font-weight:800;font-variant-numeric:tabular-nums;box-shadow:inset 0 0 0 2px var(--blue),inset 0 0 0 4px var(--on-blue)}
-.done .plate{background:var(--ok);box-shadow:none}
-.fail .plate{background:var(--bad);box-shadow:none}
+.plate{flex:none;min-width:52px;height:52px;padding:0 6px;border-radius:8px;background:var(--blue);color:var(--on-blue);display:grid;place-items:center;font-size:1.6rem;font-weight:800;font-variant-numeric:tabular-nums;box-shadow:inset 0 0 0 2px transparent,inset 0 0 0 4px var(--ring,#fff)}
+/* the plate's colour says how far the location was verified */
+.fixed .plate,.key .fixed{background:#1f7a3d;color:#fff}
+.approx .plate,.key .approx{background:#f0a030;color:#231500;--ring:#231500}
+.fail .plate,.key .fail{background:#b3261e;color:#fff}
+.done .plate{background:#57657a;color:#fff;box-shadow:none}
+.key{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px;font-size:.85rem}
+.key span{border-radius:6px;padding:3px 10px;background:var(--blue);color:#fff}
 .title{font-size:1.25rem;font-weight:700;min-width:0;overflow-wrap:anywhere}
 .flag{display:block;font-size:.85rem;font-weight:400;white-space:pre-wrap;margin-top:2px}
 .approx .flag{color:var(--warn)}
@@ -100,6 +105,7 @@ button.small{min-height:44px}
 <div id="routeTools" hidden>
 <p id="count"></p>
 <progress id="delivered" max="1" value="0"></progress>
+<div class="key" aria-label="מקרא צבעי המספרים"><span class="fixed">אימתת בעצמך</span><span>נמצא במאגר</span><span class="approx">לבדיקה</span><span class="fail">לא אותר</span></div>
 <button id="resort" class="second">סדר מחדש את מה שנשאר, מהמקום שאני בו</button>
 </div>
 <div id="stops"></div>
