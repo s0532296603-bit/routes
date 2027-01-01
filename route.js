@@ -539,24 +539,32 @@ function renderRoute() {
         route.stops.splice(i + d, 0, ...route.stops.splice(i, 1));
         route.stops.forEach(x => delete x.estimatedFrom);
       });
-      row.append(button("▲", () => i && move(-1), "second"), button("▼", () => i < route.stops.length - 1 && move(1), "second"),
-        button("ערוך", async () => {
-          const text = prompt("תקן את הכתובת:", s.text);
-          if (!text) return;
-          s.text = text;
-          await parseStop(s, await loadFixes());
-          await change(() => {});
-        }, "second"),
-        button("מיקום", () => {
-          $("single").open = true;
-          $("city").value = s.city || ""; $("street").value = s.street || ""; $("num").value = s.num || "";
-          lookup();
-          $("single").scrollIntoView();
-        }, "second"));
+      const edit = button("ערוך כתובת", async () => {
+        const text = prompt("תקן את הכתובת:", s.text);
+        if (!text) return;
+        s.text = text;
+        await parseStop(s, await loadFixes());
+        await change(() => {});
+      }, "second");
+      const place = button("תקן מיקום", () => {
+        $("single").open = true;
+        $("city").value = s.city || ""; $("street").value = s.street || ""; $("num").value = s.num || "";
+        lookup();
+        $("single").scrollIntoView();
+      }, "second");
+      row.append(button("▲", () => i && move(-1), "second"), button("▼", () => i < route.stops.length - 1 && move(1), "second"));
+      // on a card that needs attention the two ways to fix it are in sight, not under "more"
+      if (rank(s) < 2) {
+        const fix = document.createElement("div");
+        fix.className = "row";
+        fix.append(edit, place);
+        card.append(main, fix);
+      } else row.append(edit, place);
     }
     row.append(button("הסר", () => confirm("להסיר את העצירה?") && change(() => route.stops.splice(i, 1)), "second"));
     more.append(summary, info, links, row);
-    card.append(main, more);
+    if (main.parentNode !== card) card.append(main);
+    card.append(more);
     box.append(card);
   });
 }
