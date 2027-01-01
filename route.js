@@ -577,6 +577,7 @@ $("clear").onclick = async () => {
   if (!confirm("למחוק את כל הרשימה?")) return;
   route.stops = []; route.extras = []; route.draft = ""; route.total = null; route.home = null; route.ends = null; endDeep(); $("deepMsg").textContent = ""; $("list").value = ""; $("columns").textContent = "";
   await saveRoute(); renderRoute(); message("");
+  $("listBox").open = true;
 };
 $("list").oninput = () => { route.draft = $("list").value; saveRoute(); };
 // A table file: show which columns were taken, and let them be changed. The choice is remembered.

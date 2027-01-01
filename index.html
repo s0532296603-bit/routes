@@ -24,6 +24,7 @@ input[type=file]{padding:9px}
 button{background:var(--blue);color:var(--on-blue);border-color:var(--blue);font-weight:600;cursor:pointer}
 button.second{background:transparent;color:var(--link);border-color:var(--line)}
 button:disabled{opacity:.5}
+button#clear{color:var(--bad)}
 :focus-visible{outline:3px solid var(--warn);outline-offset:2px}
 label{display:block;font-size:.95em;color:var(--soft)}
 label input,label select{color:var(--ink);font-size:17px}
@@ -86,6 +87,7 @@ button.small{min-height:44px}
 <header><h1>מסלולי הפצה</h1>
 <button id="gear" aria-label="הגדרות"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
 </header>
+<button id="clear" class="second" hidden>נקה את הרשימה</button>
 <details id="dbBox" class="panel" open><summary>מאגר הכתובות</summary>
 <p id="status">בודק את המאגר…</p>
 <progress id="bar" max="1" value="0"></progress>
@@ -123,7 +125,6 @@ button.small{min-height:44px}
 <button id="deep" class="second">בדיקה מעמיקה</button>
 <p id="deepMsg"></p>
 </details>
-<button id="clear" class="second">נקה את הרשימה</button>
 <details id="single" class="panel"><summary>בדיקת כתובת ותיקון מיקום</summary>
 <input id="city" placeholder="יישוב">
 <input id="street" placeholder="רחוב (אפשר להשאיר ריק ביישוב בלי רחובות)">
