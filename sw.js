@@ -1,4 +1,4 @@
-const SHELL = ["./", "index.html", "app.js", "fixes.js", "files.js", "route.js", "opt.js", "deep.js", "sync.js", "pdf.min.mjs", "pdf.worker.min.mjs", "manifest.webmanifest", "icon.png"];
+const SHELL = ["./", "index.html", "app.js", "fixes.js", "files.js", "route.js", "opt.js", "deep.js", "sync.js", "map.js", "leaflet.js", "leaflet.css", "pdf.min.mjs", "pdf.worker.min.mjs", "manifest.webmanifest", "icon.png"];
 const CACHE = "shell-v2";
 const PATIENCE = 6000;   // how long opening waits for a weak network before using the saved copy
 

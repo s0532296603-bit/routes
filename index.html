@@ -8,6 +8,7 @@
 <meta name="theme-color" content="#2f6fd0">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="leaflet.css">
 <style>
 :root{--bg:#0f151d;--card:#1a232f;--ink:#eef2f7;--soft:#a9b6c7;--line:#354253;--blue:#2f6fd0;--on-blue:#fff;--link:#8dbbff;
   --ok:#5fc983;--warn:#f0b04a;--bad:#ff8a80;--note:#4a3d0c;--note-ink:#ffeaa0;color-scheme:dark}
@@ -24,6 +25,18 @@ input[type=file]{padding:9px}
 button{background:var(--blue);color:var(--on-blue);border-color:var(--blue);font-weight:600;cursor:pointer}
 button.second{background:transparent;color:var(--link);border-color:var(--line)}
 button:disabled{opacity:.5}
+[hidden]{display:none!important}
+#mapView{display:none}
+.map #mapView{display:flex;flex-direction:column;position:fixed;inset:0;z-index:2000;background:var(--bg);padding-top:env(safe-area-inset-top)}
+#mapBar{display:flex;gap:8px;padding:8px 8px 0}
+#mapNote{margin:6px 12px;font-size:.85rem;color:var(--soft)}
+#map{flex:1;background:#ddd;color:#222}
+.pin{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;border:2px solid #fff;background:#2f6fd0;color:#fff;font:700 15px system-ui,sans-serif;box-shadow:0 1px 4px #0008}
+.pin.fixed{background:#1f7a3d}.pin.approx{background:#f0a030;color:#231500}.pin.done{background:#57657a;opacity:.7}.pin.start{background:#14202e}
+.pin.next{outline:4px solid #e0245e}
+.leaflet-popup-content{min-width:190px;font:16px/1.4 system-ui,sans-serif;text-align:right}
+.leaflet-popup-content .nav{color:#fff;margin:8px 0 4px}
+.leaflet-popup-content button.second{color:#0a4fa8;border-color:#c9d2de}
 button#clear{color:var(--bad)}
 :focus-visible{outline:3px solid var(--warn);outline-offset:2px}
 label{display:block;font-size:.95em;color:var(--soft)}
@@ -99,11 +112,12 @@ button.small{min-height:44px}
 <button id="dl">הורד את כל הארץ</button>
 <a href="report.html">דוח כיסוי לפי יישוב</a>
 </details>
-<details id="listBox" class="panel" open><summary>רשימת הכתובות</summary>
+<details id="listBox" class="panel" open><summary id="listTitle">רשימת הכתובות</summary>
 <textarea id="list" rows="6" placeholder="הדבק כאן רשימה מוואטסאפ: כתובת בכל שורה, למשל&#10;הרצל 5, חולון"></textarea>
 <label>או בחר קובץ Excel, PDF, CSV או טקסט <input type="file" id="file" accept=".xlsx,.xlsm,.xls,.csv,.txt,.pdf"></label>
 <div id="columns"></div>
 <input id="defcity" placeholder="יישוב ברירת מחדל (לשורות בלי יישוב)">
+<button id="append" hidden>הוסף לרשימה הקיימת</button>
 <button id="addList">אתר את הכתובות</button>
 </details>
 <div class="panel">
@@ -127,6 +141,7 @@ button.small{min-height:44px}
 <p id="finish"></p>
 <progress id="delivered" max="1" value="0"></progress>
 <div class="key" aria-label="מקרא צבעי המספרים"><span class="fixed">אימתת בעצמך</span><span>נמצא במאגר</span><span class="approx">לבדיקה</span><span class="fail">לא אותר</span></div>
+<button id="showMap">הצג מפה</button>
 <button id="resort" class="second">סדר מחדש את מה שנשאר, מהמקום שאני בו</button>
 </div>
 <div id="stops"></div>
@@ -146,6 +161,11 @@ button.small{min-height:44px}
 <div id="nav"></div>
 <div id="fix"></div>
 </details>
+<div id="mapView">
+<div id="mapBar"><button id="closeMap" class="second">חזרה לרשימה</button><button id="whereAmI" class="second">איפה אני</button></div>
+<p id="mapNote"></p>
+<div id="map" dir="ltr"></div>
+</div>
 <div id="settings">
 <h2>הגדרות</h2>
 <button id="closeSettings" class="second">חזרה למסלול</button>
@@ -173,7 +193,9 @@ button.small{min-height:44px}
 <script>
 // Settings is a screen of its own; the phone's back button closes it.
 {
-  const show = () => { document.body.classList.toggle("settings", location.hash === "#settings"); scrollTo(0, 0); };
+  const show = () => { document.body.classList.toggle("settings", location.hash === "#settings");
+    document.body.classList.toggle("map", location.hash === "#map");
+    if (location.hash === "#settings") scrollTo(0, 0); };
   let opened = false;
   document.getElementById("gear").onclick = () => {
     if (location.hash === "#settings") return close();
@@ -186,11 +208,14 @@ button.small{min-height:44px}
   show();
 }
 </script>
+<script src="leaflet.js"></script>
 <script src="fixes.js"></script>
 <script src="files.js"></script>
 <script src="app.js"></script>
 <script src="opt.js"></script>
 <script src="route.js"></script>
 <script src="sync.js"></script>
+<script src="map.js"></script>
+<script>showMap();</script>
 </body>
 </html>

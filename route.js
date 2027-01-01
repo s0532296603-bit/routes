@@ -273,30 +273,48 @@ async function refreshRoute() {
   renderRoute();
 }
 
-async function addList() {
+async function addList(append = false) {
+  append = append && route.stops.length > 0;
   if (!core) return message("קודם הורד את המאגר.");
   const all = $("list").value.split("\n").map(l => l.trim()).filter(Boolean);
   // chat chatter: no digit and no locality name in the line
   const lines = all.filter(l => /[א-ת]/.test(cleanLine(l)) && (/\d/.test(cleanLine(l)) || parseAddress(l, "").city));
   if (!lines.length) return message("הרשימה ריקה.");
-  if (route.stops.length && !confirm("להחליף את הרשימה הקיימת? סימוני ״נמסר״ יימחקו.")) return;
+  if (!append && route.stops.length && !confirm("להחליף את הרשימה הקיימת? סימוני ״נמסר״ יימחקו.")) return;
   route.city = $("defcity").value.trim();
   const fixes = await loadFixes();
-  route.stops = [];
-  route.total = null;
-  route.ends = null;
-  route.depart = $("depart").value = "";
+  const already = new Set(append ? route.stops.map(s => s.text) : []);
+  const fresh = lines.filter(l => !already.has(l)), added = [];
+  if (!fresh.length) return message("כל הכתובות האלה כבר ברשימה.");
+  if (!append) {
+    route.stops = [];
+    route.total = null;
+    route.ends = null;
+    route.depart = $("depart").value = "";
+  }
   endDeep("הבדיקה נעצרה.");
   $("deepMsg").textContent = "";
   const waiting = [...(route.extras || [])];   // details from a table file, matched by the address line
-  for (const [i, text] of lines.entries()) {
+  for (const [i, text] of fresh.entries()) {
     const at = waiting.findIndex(e => e.line === text);
     const { line, ...extra } = at < 0 ? {} : waiting.splice(at, 1)[0];
     const stop = { ...extra, id: Date.now() + i, text, done: false };
     stop.phone = stop.phone || phonesIn(text).join(", ");
     await parseStop(stop, fixes);
-    route.stops.push(stop);
+    added.push(stop);
   }
+  route.draft = $("list").value = "";
+  if (append && route.ends && !route.review) {   // a sorted route stays sorted
+    for (const stop of added) insertStop(stop);
+    await saveRoute();
+    renderRoute();
+    $("listBox").open = false;
+    const number = s => route.stops.filter(x => x.point && !x.done).indexOf(s) + 1;
+    const placed = added.filter(s => s.point), lost = added.length - placed.length;
+    return message((placed.length ? `נוספו ${placed.length}, ושובצו בערך לפי קו אווירי: עצירה ${placed.map(number).join(", ")}. לסידור מדויק לחץ ״סדר מחדש״.` : "") +
+      (lost === 1 ? " כתובת אחת לא אותרה, והיא בסוף הרשימה." : lost ? ` ${lost} כתובות לא אותרו, והן בסוף הרשימה.` : ""));
+  }
+  route.stops.push(...added);
   // what needs attention comes first: not found, then found only partly
   route.stops.sort((a, b) => rank(a) - rank(b));
   route.review = true;   // until the route is sorted
@@ -304,11 +322,28 @@ async function addList() {
   renderRoute();
   $("listBox").open = false;
   const count = n => route.stops.filter(s => rank(s) === n).length;
-  const skipped = all.length - lines.length;
+  const skipped = all.length - lines.length, repeated = lines.length - fresh.length;
   message(`${route.stops.length} כתובות. ` +
+    (append ? `נוספו ${added.length}${repeated ? `, ${repeated} כבר היו ברשימה` : ""}. ` : "") +
     (count(0) + count(1) ? `${count(0)} לא נמצאו ו־${count(1)} לבדיקה. הן מופיעות ראשונות, בדוק אותן לפני הסידור.` : "כולן אותרו.") +
     (skipped ? ` ${skipped} שורות בלי מספר ובלי יישוב דולגו.` : ""));
   if (count(0) + count(1)) $("routeTools").scrollIntoView();
+}
+
+// Put a new stop where it adds the least distance to the sorted route.
+function insertStop(stop) {
+  const open = route.stops.filter(s => !s.done && s.point);
+  if (!stop.point) return route.stops.push(stop);
+  const delivered = route.stops.filter(s => s.done && s.point).pop();
+  const path = [delivered ? delivered.point : route.ends.start, ...open.map(s => s.point), route.ends.end];
+  const extra = i => (path[i] ? meters(path[i], stop.point) : 0) +
+    (path[i + 1] ? meters(stop.point, path[i + 1]) - (path[i] ? meters(path[i], path[i + 1]) : 0) : 0);
+  let best = 0;
+  for (let i = 1; i <= open.length; i++) if (extra(i) < extra(best)) best = i;
+  const at = best < open.length ? route.stops.indexOf(open[best])
+    : open.length ? route.stops.indexOf(open[open.length - 1]) + 1 : route.stops.length;
+  route.stops.forEach(s => delete s.estimatedFrom);
+  route.stops.splice(at, 0, stop);
 }
 
 const rank = s => !s.point ? 0 : s.kind === "approx" && !s.fixed ? 1 : 2;
@@ -522,6 +557,10 @@ function renderRoute() {
   box.textContent = "";
   $("routeTools").hidden = !route.stops.length;
   $("deepBox").hidden = $("clear").hidden = !route.stops.length;
+  $("append").hidden = !route.stops.length;
+  $("addList").textContent = route.stops.length ? "החלף את הרשימה" : "אתר את הכתובות";
+  $("addList").className = route.stops.length ? "second" : "";
+  $("listTitle").textContent = route.stops.length ? "הוספת כתובות" : "רשימת הכתובות";
   const delivered = route.stops.filter(s => s.done).length;
   $("count").textContent = `נמסרו ${delivered} מתוך ${route.stops.length}`;
   $("delivered").value = route.stops.length ? delivered / route.stops.length : 0;
@@ -623,10 +662,11 @@ function renderRoute() {
     card.append(more);
     box.append(card);
   });
-  showTimes();
+  showTimes().then(() => { if (typeof drawMap === "function" && mapOpen()) drawMap(false); });
 }
 
-$("addList").onclick = addList;
+$("addList").onclick = () => addList(false);
+$("append").onclick = () => addList(true);
 $("sort").onclick = () => { endDeep("הבדיקה נעצרה."); sortRoute(false); };
 $("resort").onclick = () => { endDeep("הבדיקה נעצרה."); sortRoute(true); };
 $("deep").onclick = deepCheck;
