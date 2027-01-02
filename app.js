@@ -64,12 +64,39 @@ async function download() {
     const keys = await store("readonly", s => s.getAllKeys());
     for (const k of keys) if (!["manifest", "fixes", "route", "orsKey", "times", "fixStamps", "ghToken", "shapes"].includes(k) && !k.startsWith(m.version + "/")) await store("readwrite", s => s.delete(k));
     await refresh();
+    $("update").hidden = true;
     $("out").textContent = `ההורדה נמשכה ${((performance.now() - started) / 1000).toFixed(1)} שניות.`;
   } catch (e) {
     $("status").textContent = "ההורדה נכשלה: " + e.message + ". נסה שוב.";
   }
   $("dl").disabled = false;
   document.body.classList.remove("loading");
+}
+
+// A notice when the site has address data at least a week newer than the phone's.
+// Every build gets a new version, so a smaller difference is not worth a download.
+let later = false;   // "not now" holds until the app is opened again
+const dayOf = version => Date.parse(version.slice(0, 10));
+async function checkUpdate() {
+  const mine = await get("manifest");
+  if (!mine || later || document.body.classList.contains("loading")) return;
+  let m;
+  try { m = await (await fetch("db/manifest.json", { cache: "no-store", signal: AbortSignal.timeout(15000) })).json(); }
+  catch (e) { return; }   // no reception: ask again next time
+  const old = dayOf(m.version) - dayOf(mine.version) >= 6 * 24 * 3600 * 1000;
+  $("update").hidden = !old;
+  if (old) $("updateText").textContent = `יש מאגר כתובות מעודכן מ־${new Date(dayOf(m.version)).toLocaleDateString("he-IL")}. ` +
+    `שלך מ־${new Date(dayOf(mine.version)).toLocaleDateString("he-IL")}. ההורדה ${(m.bytes / 1e6).toFixed(0)}MB, והתיקונים שלך נשמרים.`;
+}
+
+async function updateNow() {
+  const before = (await get("manifest"))?.version;
+  $("updateNow").disabled = $("updateLater").disabled = true;
+  $("updateText").textContent = "מוריד את המאגר המעודכן…";
+  await download();
+  $("updateNow").disabled = $("updateLater").disabled = false;
+  if ((await get("manifest"))?.version !== before) $("update").hidden = true;
+  else $("updateText").textContent = $("status").textContent;   // why it failed
 }
 
 // "97 כניסה ב", "97-ב", "97B" and "97ב" are the same house number.
@@ -233,6 +260,9 @@ async function lookup() {
 }
 
 $("dl").onclick = download;
+$("updateNow").onclick = updateNow;
+$("updateLater").onclick = () => { later = true; $("update").hidden = true; };
+document.addEventListener("visibilitychange", () => document.hidden || checkUpdate());
 $("go").onclick = lookup;
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
-refresh().catch(e => $("status").textContent = "המאגר פגום, הורד מחדש. " + e.message);
+refresh().catch(e => $("status").textContent = "המאגר פגום, הורד מחדש. " + e.message).then(checkUpdate);

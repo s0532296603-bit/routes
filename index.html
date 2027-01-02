@@ -42,6 +42,8 @@ button#clear{color:var(--bad)}
 label{display:block;font-size:.95em;color:var(--soft)}
 label input,label select{color:var(--ink);font-size:17px}
 .panel{background:var(--card);border-radius:14px;padding:12px}
+#update{border:2px solid var(--warn)}
+#update p{margin-top:0}
 .panel.second{background:transparent}
 summary{font-weight:600;cursor:pointer;min-height:32px;display:flex;align-items:center;justify-content:space-between;gap:8px}
 summary::after{content:"+";font-size:1.4rem;color:var(--soft);line-height:1}
@@ -105,6 +107,10 @@ button.small{min-height:44px}
 <header><h1>מסלולי הפצה</h1>
 <button id="gear" aria-label="הגדרות"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
 </header>
+<div id="update" class="panel" role="alert" hidden>
+<p id="updateText"></p>
+<div class="row"><button id="updateNow">עדכן עכשיו</button><button id="updateLater" class="second">לא עכשיו</button></div>
+</div>
 <button id="clear" class="second" hidden>נקה את הרשימה</button>
 <details id="dbBox" class="panel" open><summary>מאגר הכתובות</summary>
 <p id="status">בודק את המאגר…</p>
