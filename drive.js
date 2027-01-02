@@ -8,7 +8,8 @@ function showView() {
   const drive = hasRoute() && !["#plan", "#settings"].includes(location.hash);
   if (location.hash !== "#map") document.body.classList.toggle("drive", drive);
   else if (!hasRoute()) document.body.classList.remove("drive");
-  $("toDrive").hidden = !hasRoute();
+  $("toDrive").hidden = $("orderTitle").hidden = !hasRoute();
+  $("toDrive").textContent = route.stops.some(s => s.done) ? "המשך בנסיעה" : "התחל נסיעה";
   const box = $("planBox"), folds = hasRoute();
   if (folds && box.classList.contains("bare")) box.open = false;   // a route appeared: fold the form
   if (!folds) box.open = true;
@@ -24,6 +25,9 @@ $("toDrive").onclick = () => {
 };
 addEventListener("hashchange", showView);
 addEventListener("popstate", showView);
+
+// Bring the ordered list (or the message above it) to the top, after the hours were filled in.
+const showOrder = id => setTimeout(() => $(id).scrollIntoView(), 150);
 
 let lastTap = 0;
 
@@ -74,6 +78,7 @@ function paintDrive(plan) {
     const more = add(box, "div", "row");
     more.append(...phoneLinks(s), planButton("פרטים", s.id), button("מפה", () => { location.hash = "map"; }, "second"));
     if (open[1]) add(box, "p", "", `אחריה: ${addressText(open[1].street, open[1].num, open[1].city)}`);
+    box.append(button("סדר המסלול", () => { $("toPlan").onclick(); showOrder("orderTitle"); }, "second"));
   } else {
     add(box, "div", "address", lost ? "כל העצירות שאותרו נמסרו" : "כל העצירות נמסרו");
   }

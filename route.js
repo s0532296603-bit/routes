@@ -414,11 +414,9 @@ async function sortRoute(fromHere) {
     const gaps = applyOrder(done, ordered, lost, start, end, road?.estimated);
     route.ends = { start, end };
     await saveRoute();
-    // straight to the driving screen, unless there is something to read here first
-    history.replaceState(null, "", lost.length || gaps.length ? "#plan" : location.pathname);
+    history.replaceState(null, "", "#plan");   // the new order is shown first; driving starts from its button
     $("planBox").open = false;
     renderRoute();
-    scrollTo(0, 0);
     const how = road
       ? `כ־${minutes(road.seconds)} נסיעה, ${road.km.toFixed(1)} ק״מ (בלי עומסי תנועה ובלי זמן מסירה).` +
         (road.requests ? ` בקשות לשירות: ${road.requests}${quota === null ? "" : `, נותרו היום ${quota}`}.` : " בלי בקשה לשירות, הזמנים היו שמורים.")
@@ -428,6 +426,8 @@ async function sortRoute(fromHere) {
               : lost.length ? ` שים לב: ${lost.length} כתובות לא אותרו ואינן בסדר. הן בסוף הרשימה.` : "") +
             (gaps.length ? `\n⚠ ב־${gaps.length} קטעים אין דרך בנתוני שירות הניתוב. הזמן והמרחק בהם הם הערכה לפי מרחק אווירי, ולרוב נמוכים מהאמת:\n` +
               gaps.join("\n") : ""));
+    // show the order; when something needs reading first, start from the message
+    showOrder(lost.length || gaps.length ? "routeMsg" : "orderTitle");
   } catch (e) { message(e.message); }
 }
 

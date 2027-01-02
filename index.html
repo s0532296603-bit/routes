@@ -111,6 +111,11 @@ header button,#drive .sunbtn{width:48px;flex:none;margin:0;padding:0;display:gri
 #planLine{font-size:1rem}
 #planBox.bare>summary{display:none}
 
+/* the new order, and the way on to driving */
+#toDrive{position:sticky;top:calc(6px + env(safe-area-inset-top));z-index:600;min-height:56px;font-size:1.15rem;box-shadow:0 4px 12px #0008}
+#orderTitle{margin:4px 0 0}
+#orderTitle,#routeMsg{scroll-margin-top:76px}
+
 /* days */
 #days{margin:4px 0 8px;font-size:.95rem}
 #days:empty{display:none}
@@ -199,7 +204,7 @@ html.sun{--bg:#fff;--card:#fff;--ink:#000;--soft:#1c1c1c;--line:#000;--blue:#003
 <button id="append" hidden>הוסף לרשימה הקיימת</button>
 <button id="addList">אתר את הכתובות</button>
 </details>
-<button id="toDrive" hidden>למסך הנסיעה</button>
+<button id="toDrive" hidden>התחל נסיעה</button>
 <details id="planBox" class="panel bare" open><summary id="planLine"></summary>
 <div id="ends">
 <label>נקודת יציאה<select id="start"><option value="gps">המיקום שלי</option><option value="address">כתובת</option></select></label>
@@ -225,6 +230,7 @@ html.sun{--bg:#fff;--card:#fff;--ink:#000;--soft:#1c1c1c;--line:#000;--blue:#003
 <button id="showMap">הצג מפה</button>
 <button id="resort" class="second">סדר מחדש את מה שנשאר, מהמקום שאני בו</button>
 </div>
+<h2 id="orderTitle" hidden>סדר המסלול</h2>
 <div id="stops"></div>
 <details id="deepBox" class="panel sheet"><summary>בדיקה מעמיקה</summary>
 <p><small>אחרי ״סדר מסלול״: ממשיך לחפש מסלול קצר יותר ושומר כל שיפור. השאר את האתר פתוח על המסך. אפשר לעצור בכל רגע.</small></p>
