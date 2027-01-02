@@ -414,13 +414,18 @@ async function sortRoute(fromHere) {
     const gaps = applyOrder(done, ordered, lost, start, end, road?.estimated);
     route.ends = { start, end };
     await saveRoute();
+    // straight to the driving screen, unless there is something to read here first
+    history.replaceState(null, "", lost.length || gaps.length ? "#plan" : location.pathname);
+    $("planBox").open = false;
     renderRoute();
+    scrollTo(0, 0);
     const how = road
       ? `כ־${minutes(road.seconds)} נסיעה, ${road.km.toFixed(1)} ק״מ (בלי עומסי תנועה ובלי זמן מסירה).` +
         (road.requests ? ` בקשות לשירות: ${road.requests}${quota === null ? "" : `, נותרו היום ${quota}`}.` : " בלי בקשה לשירות, הזמנים היו שמורים.")
       : `כ־${(best.length / 1000).toFixed(1)} ק״מ בקו אווירי (המרחק בכביש ארוך יותר).` + (why ? ` הסידור לא לפי כבישים: ${why}.` : "");
     message(`${open.length} עצירות סודרו, ${how}` +
-            (lost.length ? ` שים לב: ${lost.length} כתובות לא אותרו ואינן בסדר. הן בסוף הרשימה.` : "") +
+            (lost.length === 1 ? " שים לב: כתובת אחת לא אותרה ואינה בסדר. היא בסוף הרשימה."
+              : lost.length ? ` שים לב: ${lost.length} כתובות לא אותרו ואינן בסדר. הן בסוף הרשימה.` : "") +
             (gaps.length ? `\n⚠ ב־${gaps.length} קטעים אין דרך בנתוני שירות הניתוב. הזמן והמרחק בהם הם הערכה לפי מרחק אווירי, ולרוב נמוכים מהאמת:\n` +
               gaps.join("\n") : ""));
   } catch (e) { message(e.message); }
@@ -447,32 +452,101 @@ function applyOrder(done, ordered, lost, start, end, estimated) {
 const stopMinutes = () => Math.max(0, +($("dwell").value === "other" ? $("dwellOther").value : $("dwell").value) || 0);
 const hour = t => new Date(t).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" });
 
+// The number on a stop's plate: its place in the whole route, so it does not change after a delivery.
+function stopNumbers() {
+  let n = 0;
+  return new Map(route.stops.filter(s => s.point).map(s => [s.id, ++n]));
+}
+
+const dayNo = t => Math.round(new Date(t).setHours(0, 0, 0, 0) / 864e5);
+// A finish time, saying which day when it is not today.
+function when(t) {
+  const d = dayNo(t) - dayNo(Date.now());
+  return d < 1 ? hour(t) : `${d === 1 ? "מחר" : d === 2 ? "מחרתיים" : `בעוד ${d} ימים`} ב־${hour(t)}`;
+}
+
 // When each open stop should be reached, in the order on screen. Uses only times already on the phone.
 // After a delivery was marked, counting restarts from that door and that moment.
-async function showTimes() {
-  const times = {};
-  let finish = "";
+async function schedule() {
   const open = route.stops.filter(s => !s.done && s.point);
-  if (route.ends && open.length) {
-    const saved = (await get("times"))?.pairs || {};
-    const travel = (a, b) => !a || spot(a) === spot(b) ? 0 : saved[spot(a) + ">" + spot(b)]?.[0] ?? meters(a, b) * 1.4 / 8;
-    const last = route.stops.filter(s => s.done && s.point && Date.now() - s.doneAt < 12 * 3600 * 1000).sort((a, b) => a.doneAt - b.doneAt).pop();
-    let from = last ? last.point : route.ends.start, t = Date.now();
-    if (last) t = last.doneAt;
-    else if (route.depart) t = new Date().setHours(...route.depart.split(":").map(Number), 0, 0);
-    open.forEach((s, i) => {
-      t += travel(from, s.point) * 1000;
-      if (last && !i) t = Math.max(t, Date.now());   // the next door cannot be in the past
-      times[s.id] = `הגעה משוערת ${hour(t)}`;
-      t += stopMinutes() * 60000;
-      from = s.point;
-    });
-    const lost = route.stops.filter(s => !s.done && !s.point).length;
-    finish = `סיום משוער ${hour(t + (route.ends.end ? travel(from, route.ends.end) * 1000 : 0))}` +
-      (lost ? ` (בלי ${lost} כתובות שלא אותרו)` : "");
+  if (!route.ends || !open.length) return null;
+  const saved = (await get("times"))?.pairs || {};
+  const leg = (a, b) => {
+    if (!a || spot(a) === spot(b)) return { sec: 0, m: 0 };
+    const pair = saved[spot(a) + ">" + spot(b)], air = meters(a, b) * 1.4;
+    return { sec: pair?.[0] ?? air / 8, m: pair?.[1] ?? air, rough: pair?.[0] == null };
+  };
+  const done = route.stops.filter(s => s.done && s.point && Date.now() - s.doneAt < 48 * 3600 * 1000).sort((a, b) => a.doneAt - b.doneAt);
+  const last = done.filter(s => Date.now() - s.doneAt < 12 * 3600 * 1000).pop();
+  let from = last ? last.point : route.ends.start, t = Date.now();
+  if (last) t = last.doneAt;
+  else if (route.depart) t = new Date().setHours(...route.depart.split(":").map(Number), 0, 0);
+  const day1 = dayNo(done.length ? done[0].doneAt : t);
+  const rows = new Map(), days = [];
+  const dayOf = time => {
+    const no = Math.max(1, dayNo(time) - day1 + 1);
+    let d = days.find(x => x.no === no);
+    if (!d) days.push(d = { no, stops: 0, drive: 0, end: time });
+    return d;
+  };
+  open.forEach((s, i) => {
+    const way = leg(from, s.point);
+    t += way.sec * 1000;
+    if (last && !i) t = Math.max(t, Date.now());   // the next door cannot be in the past
+    const day = dayOf(t);
+    rows.set(s.id, { ...way, arrive: t, day: day.no, fromStart: !last && !i });
+    day.stops++;
+    day.drive += way.sec;
+    t += stopMinutes() * 60000;
+    day.end = t;
+    from = s.point;
+  });
+  if (route.ends.end) {
+    const way = leg(from, route.ends.end), day = days[days.length - 1];
+    t += way.sec * 1000;
+    day.drive += way.sec;
+    day.end = t;
   }
-  for (const el of document.querySelectorAll(".eta")) el.textContent = times[el.dataset.id] || "";
-  $("finish").textContent = finish;
+  return { rows, days, end: t };
+}
+
+async function showTimes() {
+  const plan = await schedule();
+  const lost = route.stops.filter(s => !s.done && !s.point).length;
+  for (const el of document.querySelectorAll(".eta")) {
+    const row = plan?.rows.get(+el.dataset.id);
+    el.textContent = row ? `הגעה ${hour(row.arrive)}` : "";
+  }
+  $("finish").textContent = plan ? `סיום משוער ${when(plan.end)}` + (lost ? ` (בלי ${lost === 1 ? "כתובת אחת שלא אותרה" : `${lost} כתובות שלא אותרו`})` : "") : "";
+
+  // a route that runs past midnight: a heading where each day begins, and a line for each day
+  document.querySelectorAll(".daymark").forEach(e => e.remove());
+  const box = $("days"), many = plan && plan.days.length > 1;
+  box.textContent = "";
+  if (many) {
+    const clock = sec => { const m = Math.round(sec / 60); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`; };
+    for (const d of plan.days) {
+      const line = document.createElement("div");
+      line.textContent = `יום ${d.no}: ${d.stops === 1 ? "עצירה אחת" : `${d.stops} עצירות`}, ${clock(d.drive)} שעות נהיגה, סיום ${hour(d.end)}`;
+      box.append(line);
+    }
+    let shown = 0;
+    for (const card of document.querySelectorAll("#stops .stop")) {
+      const row = plan.rows.get(+card.dataset.id);
+      if (!row || row.day === shown) continue;
+      shown = row.day;
+      const title = document.createElement("h3");
+      title.className = "daymark";
+      title.textContent = `יום ${shown}`;
+      card.before(title);
+    }
+  }
+
+  const minute = stopMinutes();
+  $("planLine").textContent = [route.depart ? `יציאה ${route.depart}` : "יציאה עכשיו",
+    route.stops.length === 1 ? "עצירה אחת" : `${route.stops.length} עצירות`,
+    minute === 1 ? "דקה לעצירה" : `${minute} דקות לעצירה`, plan && `סיום ${when(plan.end)}`].filter(Boolean).join(", ");
+  if (typeof paintDrive === "function") paintDrive(plan);
 }
 
 function timingChanged() {
@@ -497,6 +571,7 @@ function endDeep(text) {
   deep.lock?.release().catch(() => {});
   clearInterval(deep.timer);
   deep = null;
+  $("dockDeep").classList.remove("on");
   $("deep").textContent = "בדיקה מעמיקה";
   if (text) $("deepMsg").textContent = text;
 }
@@ -546,17 +621,39 @@ async function deepCheck() {
     };
     worker.postMessage({ D, n, first, ms: limit });
     $("deep").textContent = "עצור ושמור את הטוב ביותר";
+    $("dockDeep").classList.add("on");
     navigator.wakeLock?.request("screen").then(lock => { if (deep) deep.lock = lock; else lock.release(); }).catch(() => {});
   } catch (e) { endDeep(); say(e.message); }
 }
 
-const openCards = new Set();   // cards whose "more" part was left open
+const openCards = new Set(), openMore = new Set();   // cards and "more" parts left open
+
+const isRough = s => s.kind === "approx" && !s.fixed;
+// the explanation of how a location was found, without the coordinates
+const plainLabel = label => (label || "").replace(/[:,]?\s*[\u2066-\u2069\u200e\u200f\u202a-\u202e]*-?\d{2}\.\d+,\s*-?\d{2}\.\d+[\u2066-\u2069\u200e\u200f\u202a-\u202e]*/g, "");
+
+// The main navigation link of a stop (Waze), and the other ways to navigate.
+function stopLinks(s) {
+  const links = document.createElement("div");
+  if (!s.done && s.city) navLinks(links, addressText(s.street, s.num, s.city), s.point, s.fixed);
+  const main = links.firstElementChild;
+  if (main) { main.title = main.textContent; main.textContent = "נווט"; main.className = "nav"; main.remove(); }
+  links.querySelectorAll("a").forEach(a => a.className = "nav second");
+  return { main, links };
+}
+
+async function setDone(s, done) {
+  s.done = done;
+  s.doneAt = done ? Date.now() : 0;
+  await saveRoute();
+  renderRoute();
+}
 
 function renderRoute() {
   const box = $("stops");
   box.textContent = "";
   $("routeTools").hidden = !route.stops.length;
-  $("deepBox").hidden = $("clear").hidden = !route.stops.length;
+  $("deepBox").hidden = $("dockDeep").hidden = $("clear").hidden = !route.stops.length;
   $("append").hidden = !route.stops.length;
   $("addList").textContent = route.stops.length ? "החלף את הרשימה" : "אתר את הכתובות";
   $("addList").className = route.stops.length ? "second" : "";
@@ -565,7 +662,8 @@ function renderRoute() {
   $("count").textContent = `נמסרו ${delivered} מתוך ${route.stops.length}`;
   $("delivered").value = route.stops.length ? delivered / route.stops.length : 0;
   if (route.review) route.stops.sort((a, b) => rank(a) - rank(b));   // a fixed one moves to its new group
-  let number = 0, next = !route.review, group = null;
+  const numbers = stopNumbers();
+  let next = !route.review, group = null;
   route.stops.forEach((s, i) => {
     if (route.review && rank(s) !== group) {   // a heading over each group, before the first sort
       group = rank(s);
@@ -574,58 +672,68 @@ function renderRoute() {
       box.append(title);
     }
     const card = document.createElement("div");
-    card.className = `stop ${s.done ? "done" : s.fixed && s.point ? "fixed" : s.kind}`;
+    card.className = `stop ${s.done ? "done" : s.fixed && s.point ? "fixed" : s.kind}${openCards.has(s.id) ? " open" : ""}`;
+    card.dataset.id = s.id;
     if (!s.done && s.point && next) { card.classList.add("next"); next = false; }
+    const change = async fn => { fn(); await saveRoute(); renderRoute(); };
+
+    // closed card: number, address, hour, navigate
     const head = document.createElement("div"), plate = document.createElement("span"), title = document.createElement("div");
     head.className = "head";
+    head.tabIndex = 0;
+    head.setAttribute("role", "button");
+    head.setAttribute("aria-expanded", openCards.has(s.id));
     plate.className = "plate";
-    plate.title = s.done ? "נמסר" : s.fixed && s.point ? "אימתת בעצמך" : s.kind === "ok" ? "נמצא במאגר" : s.kind === "approx" ? "לבדיקה" : "לא אותר";
-    plate.textContent = s.done ? "✓" : s.point ? ++number : "✗";
+    plate.title = s.done ? "נמסר" : s.fixed && s.point ? "אימתת בעצמך" : s.kind === "ok" ? "נמצא במאגר" : s.kind === "approx" ? "מקורב" : "לא אותר";
+    plate.textContent = s.done ? "✓" : s.point ? numbers.get(s.id) : "✗";
     title.className = "title";
     const known = s.city && (s.point || s.choose);   // not located: show the line as it was written
     title.textContent = known ? addressText(s.street, s.num, s.city) : s.text;
-    if (!s.done && s.kind !== "ok") {
-      const flag = document.createElement("span");
-      flag.className = "flag";
-      flag.textContent = s.label;
-      title.append(flag);
-    }
-    if (!s.done && s.point) {
-      const eta = document.createElement("span");
-      eta.className = "eta";
-      eta.dataset.id = s.id;
-      title.append(eta);
-    }
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    const add = (parent, tag, cls, text) => { const e = document.createElement(tag); e.className = cls; if (text) e.textContent = text; parent.append(e); return e; };
+    if (!s.done && s.point) add(meta, "span", "eta").dataset.id = s.id;
+    if (!s.done && !s.point) add(meta, "span", "tag fail", "לא אותר");
+    else if (!s.done && isRough(s)) add(meta, "span", "tag", "מקורב");
+    title.append(meta);
     head.append(plate, title);
-    card.append(head, recipient(s));
-    const change = async fn => { fn(); await saveRoute(); renderRoute(); };
-    if (!s.done && s.choose)
+    const { main, links } = stopLinks(s);
+    if (main) head.append(main);
+    const toggle = () => {
+      const open = card.classList.toggle("open");
+      head.setAttribute("aria-expanded", open);
+      open ? openCards.add(s.id) : openCards.delete(s.id);
+    };
+    head.onclick = e => { if (!e.target.closest("a")) toggle(); };
+    head.onkeydown = e => { if (e.target === head && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggle(); } };
+
+    // open card
+    const body = document.createElement("div");
+    body.className = "body";
+    body.append(recipient(s));
+    if (!s.done && s.choose) {
+      add(body, "p", "why", s.label);
       for (const name of s.choose.names.slice(0, 8))
-        card.append(button(name, async () => {
+        body.append(button(name, async () => {
           s[s.choose.field] = name;
           await resolveStop(s, await loadFixes());
           await change(() => {});
         }, "second small"));
-
-    // the two things done at every door are big; everything else is under "more"
-    const links = document.createElement("div");
-    if (!s.done && s.city) navLinks(links, addressText(s.street, s.num, s.city), s.point, s.fixed);
-    const main = document.createElement("div");
-    main.className = "row";
-    const waze = links.firstElementChild;
-    if (waze) { waze.title = waze.textContent; waze.textContent = "נווט"; waze.className = "nav"; main.append(waze); }
-    main.append(button(s.done ? "בטל נמסר" : "נמסר", () => change(() => { s.done = !s.done; s.doneAt = s.done ? Date.now() : 0; }), s.done || waze ? "second" : ""));
-    if (!s.done) main.append(...phoneLinks(s));
+    }
+    const doing = document.createElement("div");
+    doing.className = "row";
+    doing.append(button(s.done ? "בטל נמסר" : "נמסר", () => setDone(s, !s.done), s.done ? "second" : ""));
+    if (!s.done) doing.append(...phoneLinks(s));
+    body.append(doing);
 
     const more = document.createElement("details");
     more.className = "more";
-    more.open = openCards.has(s.id);
-    more.ontoggle = () => more.open ? openCards.add(s.id) : openCards.delete(s.id);
+    more.open = openMore.has(s.id);
+    more.ontoggle = () => more.open ? openMore.add(s.id) : openMore.delete(s.id);
     const summary = document.createElement("summary"), info = document.createElement("small");
     summary.textContent = "עוד";
-    info.textContent = [s.kind === "ok" && s.label, `במקור: ${s.text}`, s.phone && `טלפון: ${s.phone}`,
+    info.textContent = [!s.choose && plainLabel(s.label), `במקור: ${s.text}`, s.phone && `טלפון: ${s.phone}`,
       s.estimatedFrom && !s.done && `⚠ זמן הנסיעה מ${s.estimatedFrom} אל כאן הוא הערכה בלבד.`].filter(Boolean).join("\n");
-    links.querySelectorAll("a").forEach(a => a.className = "nav second");
     const row = document.createElement("div");
     row.className = "row";
     if (!s.done) {
@@ -643,9 +751,9 @@ function renderRoute() {
       }, "second");
       const place = button("תקן מיקום", () => {
         $("single").open = true;
+        $("deepBox").open = false;
         $("city").value = s.city || ""; $("street").value = s.street || ""; $("num").value = s.num || "";
         lookup();
-        $("single").scrollIntoView();
       }, "second");
       row.append(button("▲", () => i && move(-1), "second"), button("▼", () => i < route.stops.length - 1 && move(1), "second"));
       // on a card that needs attention the two ways to fix it are in sight, not under "more"
@@ -653,15 +761,16 @@ function renderRoute() {
         const fix = document.createElement("div");
         fix.className = "row";
         fix.append(edit, place);
-        card.append(main, fix);
+        body.append(fix);
       } else row.append(edit, place);
     }
     row.append(button("הסר", () => confirm("להסיר את העצירה?") && change(() => route.stops.splice(i, 1)), "second"));
     more.append(summary, info, links, row);
-    if (main.parentNode !== card) card.append(main);
-    card.append(more);
+    body.append(more);
+    card.append(head, body);
     box.append(card);
   });
+  if (typeof showView === "function") showView();
   showTimes().then(() => { if (typeof drawMap === "function" && mapOpen()) drawMap(false); });
 }
 

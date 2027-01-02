@@ -6,6 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>מסלולי הפצה</title>
 <meta name="theme-color" content="#2f6fd0">
+<script>try{if(localStorage.getItem("sun")==="1")document.documentElement.classList.add("sun")}catch(e){}</script>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="stylesheet" href="leaflet.css">
@@ -101,10 +102,82 @@ progress{width:100%;accent-color:var(--blue)}
 .more>summary{font-weight:400;color:var(--soft)}
 .more small{display:block;white-space:pre-wrap;margin:4px 0}
 button.small{min-height:44px}
+
+/* header buttons */
+header h1{flex:1}
+header button,#drive .sunbtn{width:48px;flex:none;margin:0;padding:0;display:grid;place-items:center;background:transparent;border-color:transparent;color:var(--on-blue)}
+
+/* the planning form folds into one line once there is a route */
+#planLine{font-size:1rem}
+#planBox.bare>summary{display:none}
+
+/* days */
+#days{margin:4px 0 8px;font-size:.95rem}
+#days:empty{display:none}
+#stops h3.daymark{border-top:3px solid var(--warn);padding-top:8px;font-size:1.25rem}
+
+/* compact stop card */
+.stop{padding:8px}
+.head{align-items:center;gap:10px;cursor:pointer}
+.stop .plate{min-width:44px;height:44px;font-size:1.3rem}
+.stop .title{flex:1;font-size:1.1rem}
+.meta{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;font-size:1rem;font-weight:400}
+.meta:empty{display:none}
+.tag{font-size:.75rem;font-weight:700;border-radius:6px;padding:0 7px;background:#f0a030;color:#231500}
+.tag.fail{background:#b3261e;color:#fff}
+.head>.nav{flex:none;margin:0;min-height:52px;min-width:68px}
+.body{margin-top:8px}
+.stop:not(.open) .body{display:none}
+.why{margin:4px 0;font-size:.95rem}
+
+/* driving screen */
+#drive{display:none;flex-direction:column;gap:12px}
+.drive #drive{display:flex}
+.drive>:not(#drive):not(#mapView):not(#update):not(script){display:none}
+#driveBar{position:sticky;top:0;z-index:500;display:flex;gap:8px;align-items:center;background:var(--blue);color:var(--on-blue);margin:0 -12px;padding:calc(8px + env(safe-area-inset-top)) 12px 8px}
+#driveTop{flex:1;margin:0;font-weight:700;font-size:1.05rem;font-variant-numeric:tabular-nums}
+#driveBar #toPlan{width:auto;margin:0;background:transparent;color:var(--on-blue);border-color:var(--on-blue)}
+#driveCard .plate{min-width:64px;height:64px;font-size:2rem}
+.nexthead{display:flex;gap:12px;align-items:center;margin-top:4px}
+.address{font-size:2.1rem;font-weight:800;line-height:1.15;margin:10px 0;overflow-wrap:anywhere}
+.facts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+.facts div{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.facts b{display:block;font-size:1.5rem;font-variant-numeric:tabular-nums}
+.facts small{display:block}
+.big{display:flex;align-items:center;justify-content:center;width:100%;min-height:92px;margin:10px 0 0;font-size:1.9rem;font-weight:800;border-radius:16px}
+button.big.given{background:#1f7a3d;border-color:#1f7a3d;color:#fff}
+.warnline{color:var(--warn);font-weight:600}
+#driveCard .who{font-size:1.15rem}
+
+/* the fixed bar and the two panels it opens */
+#dock{position:fixed;inset-inline:0;bottom:0;z-index:900;display:flex;gap:8px;max-width:560px;margin:0 auto;padding:6px 10px calc(6px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line)}
+#dock button{flex:1;margin:0;padding-inline:6px}
+#dock button.on{background:var(--blue);color:var(--on-blue);border-color:var(--blue)}
+.settings #dock,.drive #dock,.map #dock{display:none}
+body:not(.settings):not(.drive){padding-bottom:96px}
+.sheet{position:fixed;inset-inline:0;bottom:calc(64px + env(safe-area-inset-bottom));z-index:890;max-width:560px;margin:0 auto;max-height:70vh;overflow:auto;border:2px solid var(--blue);box-shadow:0 -6px 24px #0009}
+.sheet:not([open]){display:none}
+
+#about summary{font-weight:400;color:var(--link);text-decoration:underline;justify-content:center}
+#about summary::after{content:none}
+
+/* map legend */
+#mapLegend{display:flex;flex-wrap:wrap;gap:2px 10px;margin:0 12px 6px;font-size:.8rem}
+#mapLegend i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-inline-end:4px;vertical-align:-1px;border:1px solid #fff}
+
+/* sun mode: black on white, larger */
+html.sun{--bg:#fff;--card:#fff;--ink:#000;--soft:#1c1c1c;--line:#000;--blue:#00348f;--link:#00257a;--ok:#0a5c22;--warn:#7a3d00;--bad:#9b0000;--note:#ffef00;--note-ink:#000;color-scheme:light;font-size:19px}
+.sun body{font-size:20px;font-weight:500}
+.sun label input,.sun label select{font-size:20px}
+.sun .panel,.sun .stop,.sun .facts div{border:2px solid #000}
+.sun .stop.next{border:4px solid var(--blue)}
+.sun .stop.done{opacity:1;border-style:dashed}
+.sun .address{font-size:2.3rem}
 </style>
 </head>
 <body>
 <header><h1>מסלולי הפצה</h1>
+<button class="sunbtn" aria-label="מצב שמש" title="מצב שמש"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
 <button id="gear" aria-label="הגדרות"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
 </header>
 <div id="update" class="panel" role="alert" hidden>
@@ -126,7 +199,8 @@ button.small{min-height:44px}
 <button id="append" hidden>הוסף לרשימה הקיימת</button>
 <button id="addList">אתר את הכתובות</button>
 </details>
-<div class="panel">
+<button id="toDrive" hidden>למסך הנסיעה</button>
+<details id="planBox" class="panel bare" open><summary id="planLine"></summary>
 <div id="ends">
 <label>נקודת יציאה<select id="start"><option value="gps">המיקום שלי</option><option value="address">כתובת</option></select></label>
 <label>נקודת סיום<select id="end"><option value="last">בעצירה האחרונה</option><option value="start">חזרה לנקודת היציאה</option><option value="address">כתובת אחרת</option></select></label>
@@ -140,25 +214,26 @@ button.small{min-height:44px}
 </div>
 <p><small>שעת יציאה ריקה: החישוב מתחיל מעכשיו.</small></p>
 <button id="sort">סדר מסלול</button>
+</details>
 <p id="routeMsg"></p>
-</div>
 <div id="routeTools" hidden>
 <p id="count"></p>
 <p id="finish"></p>
+<div id="days"></div>
 <progress id="delivered" max="1" value="0"></progress>
-<div class="key" aria-label="מקרא צבעי המספרים"><span class="fixed">אימתת בעצמך</span><span>נמצא במאגר</span><span class="approx">לבדיקה</span><span class="fail">לא אותר</span></div>
+<div class="key" aria-label="מקרא צבעי המספרים"><span class="fixed">אימתת בעצמך</span><span>נמצא במאגר</span><span class="approx">מקורב</span><span class="fail">לא אותר</span></div>
 <button id="showMap">הצג מפה</button>
 <button id="resort" class="second">סדר מחדש את מה שנשאר, מהמקום שאני בו</button>
 </div>
 <div id="stops"></div>
-<details id="deepBox" class="panel"><summary>בדיקה מעמיקה</summary>
+<details id="deepBox" class="panel sheet"><summary>בדיקה מעמיקה</summary>
 <p><small>אחרי ״סדר מסלול״: ממשיך לחפש מסלול קצר יותר ושומר כל שיפור. השאר את האתר פתוח על המסך. אפשר לעצור בכל רגע.</small></p>
 <label>זמן לבדיקה
 <select id="deepTime"><option value="2">2 דקות</option><option value="5" selected>5 דקות</option><option value="15">15 דקות</option><option value="30">30 דקות</option><option value="60">שעה</option></select></label>
 <button id="deep" class="second">בדיקה מעמיקה</button>
 <p id="deepMsg"></p>
 </details>
-<details id="single" class="panel"><summary>בדיקת כתובת ותיקון מיקום</summary>
+<details id="single" class="panel sheet"><summary>בדיקת כתובת ותיקון מיקום</summary>
 <input id="city" placeholder="יישוב">
 <input id="street" placeholder="רחוב (אפשר להשאיר ריק ביישוב בלי רחובות)">
 <input id="num" placeholder="מספר בית">
@@ -167,9 +242,17 @@ button.small{min-height:44px}
 <div id="nav"></div>
 <div id="fix"></div>
 </details>
+<div id="drive">
+<div id="driveBar"><p id="driveTop"></p><button class="sunbtn" aria-label="מצב שמש" title="מצב שמש"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button><button id="toPlan">תכנון</button></div>
+<div id="driveCard"></div>
+</div>
+<div id="dock"><button id="dockDeep" class="second" hidden>בדיקה מעמיקה</button><button id="dockSingle" class="second">בדיקת כתובת ותיקון</button></div>
 <div id="mapView">
-<div id="mapBar"><button id="closeMap" class="second">חזרה לרשימה</button><button id="whereAmI" class="second">איפה אני</button></div>
+<div id="mapBar"><button id="closeMap" class="second">חזרה</button><button id="wholeRoute" class="second">כל המסלול</button><button id="whereAmI" class="second">איפה אני</button></div>
 <p id="mapNote"><span id="lineNote"></span> <span id="mapCount"></span></p>
+<div id="mapLegend" aria-label="מקרא">
+<span><i style="background:#1f7a3d"></i>אימתת</span><span><i style="background:#2f6fd0"></i>נמצא במאגר</span><span><i style="background:#f0a030"></i>מקורב</span><span><i style="background:#57657a"></i>נמסר</span><span><i style="background:#14202e"></i>● התחלה, ■ סיום</span><span><i style="background:#e0245e"></i>טבעת ורודה: הבאה</span>
+</div>
 <div id="map" dir="ltr"></div>
 </div>
 <div id="settings">
@@ -194,7 +277,9 @@ button.small{min-height:44px}
 <label>שחזור מקובץ <input type="file" id="import" accept=".json,application/json"></label>
 <p id="backup"></p>
 <p><small>הקובץ כולל גם את רשימת ההפצה, עם פרטי הלקוחות. שמור אותו רק במקום פרטי.</small></p></details>
-<p id="credits"><small>נתוני מפה: © תורמי OpenStreetMap, רישיון ODbL. רחובות: data.gov.il. כתובות: "רשימת כתובות בישראל עם קואורדינטות", התמנון – מידע ציבורי לכל, odata.org.il, רישיון CC BY (עובדה: המרה וסינון). כתובות נוספות: שכבות GIS פומביות של רשויות מקומיות. זמני נסיעה: © openrouteservice.org by HeiGIT, נתוני מפה © תורמי OpenStreetMap.</small></p>
+<details id="about"><summary>אודות</summary>
+<p id="credits"><small>נתוני מפה: © תורמי OpenStreetMap, רישיון ODbL. רחובות: data.gov.il. כתובות: "רשימת כתובות בישראל עם קואורדינטות", התמנון – מידע ציבורי לכל, odata.org.il, רישיון CC BY (עובדה: המרה וסינון). כתובות נוספות: שכבות GIS פומביות של רשויות מקומיות. זמני נסיעה: © openrouteservice.org by HeiGIT, נתוני מפה © תורמי OpenStreetMap. תצוגת המפה: OpenFreeMap, © OpenMapTiles, © תורמי OpenStreetMap.</small></p>
+</details>
 </div>
 <script>
 // Settings is a screen of its own; the phone's back button closes it.
@@ -222,6 +307,7 @@ button.small{min-height:44px}
 <script src="route.js"></script>
 <script src="sync.js"></script>
 <script src="map.js"></script>
+<script src="drive.js"></script>
 <script>showMap();</script>
 </body>
 </html>

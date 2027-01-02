@@ -1,7 +1,7 @@
 /* The route on a map. Map pictures: OpenStreetMap, needs a connection.
    With an openrouteservice key the line follows the roads; without it, it only shows the order. */
 
-let map = null, marks = null, lines = null, me = null, fitted = false;
+let map = null, marks = null, lines = null, me = null, whole = false;
 const mapOpen = () => location.hash === "#map";
 
 /* ---------- the line along the roads ---------- */
@@ -77,14 +77,53 @@ async function drawLine(places) {
 
 const drawStraightNote = () => { $("lineNote").textContent = `בקטעים המקווקווים אין קו לפי כבישים: ${lineProblem}.`; };
 
+// The map pictures. First choice: a drawn-on-the-phone map (OpenFreeMap) with the names in Hebrew.
+// If it cannot load, the ordinary OpenStreetMap pictures, with each place's local name.
+const STYLE = "https://tiles.openfreemap.org/styles/liberty";
+const loadScript = src => new Promise((ok, no) => {
+  const s = document.createElement("script");
+  s.src = src; s.onload = ok; s.onerror = () => { s.remove(); no(new Error(src)); };
+  document.head.append(s);
+});
+
+function hebrewNames(style) {
+  for (const layer of style.layers) {
+    const field = layer.layout?.["text-field"];
+    if (field && /name/.test(JSON.stringify(field)))
+      layer.layout["text-field"] = ["coalesce", ["get", "name:he"], ["get", "name"]];
+  }
+  return style;
+}
+
+async function addBase() {
+  try {
+    if (!document.createElement("canvas").getContext("webgl2")) throw new Error("no WebGL");
+    if (!window.maplibregl) {
+      const css = document.createElement("link");
+      css.rel = "stylesheet"; css.href = "maplibre-gl.css";
+      document.head.append(css);
+      await loadScript("maplibre-gl.js");
+    }
+    if (maplibregl.getRTLTextPluginStatus() === "unavailable")   // without it Hebrew is written backwards
+      await maplibregl.setRTLTextPlugin(new URL("mapbox-gl-rtl-text.min.js", location.href).href, false);
+    if (!L.maplibreGL) await loadScript("leaflet-maplibre-gl.js");
+    const res = await fetch(STYLE, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) throw new Error(res.status);
+    L.maplibreGL({ style: hebrewNames(await res.json()) }).addTo(map);
+    map.attributionControl.addAttribution('<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/">OpenMapTiles</a>');
+  } catch (e) {
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19 }).addTo(map);
+  }
+}
+
 function makeMap() {
-  map = L.map("map", { zoomControl: false }).setView([31.9, 35], 8);
+  map = L.map("map", { zoomControl: false, maxZoom: 19 }).setView([31.9, 35], 8);
   L.control.zoom({ position: "bottomright" }).addTo(map);
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-    { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, © <a href="https://openrouteservice.org">openrouteservice.org</a> by HeiGIT' }).addTo(map);
   map.attributionControl.setPrefix(false);
+  map.attributionControl.addAttribution('© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, © <a href="https://openrouteservice.org">openrouteservice.org</a> by HeiGIT');
   lines = L.layerGroup().addTo(map);
   marks = L.layerGroup().addTo(map);
+  addBase();
 }
 
 const pin = (text, kind, next) => L.divIcon({ className: "", iconSize: [32, 32], iconAnchor: [16, 16],
@@ -117,7 +156,7 @@ function popupOf(s) {
   return box;
 }
 
-// Draw the stops as they are on the screen now. fit: move the map so that all of them show.
+// Draw the stops as they are on the screen now. fit: move the map, to the next stop or to the whole route.
 function drawMap(fit) {
   if (!map) return;
   marks.clearLayers();
@@ -132,27 +171,33 @@ function drawMap(fit) {
     if (start) L.marker(start, { icon: pin("●", "start"), title: "התחלה" }).addTo(marks);
     if (end) L.marker(end, { icon: pin("■", "start"), title: "סיום" }).addTo(marks);
   }
-  let number = 0;
+  const numbers = stopNumbers(), next = sorted ? open[0] : null;
   for (const s of located) {
-    const kind = s.done ? "done" : s.fixed ? "fixed" : s.kind, n = s.done ? "✓" : ++number;
-    L.marker(s.point, { icon: pin(n, kind, sorted && n === 1), title: addressText(s.street, s.num, s.city),
-      zIndexOffset: s.done ? 0 : 1000 - number }).bindPopup(() => popupOf(s)).addTo(marks);
+    const kind = s.done ? "done" : s.fixed ? "fixed" : s.kind, n = numbers.get(s.id);
+    L.marker(s.point, { icon: pin(s.done ? "✓" : n, kind, s === next), title: addressText(s.street, s.num, s.city),
+      zIndexOffset: s === next ? 2000 : s.done ? 0 : 1000 - n }).bindPopup(() => popupOf(s)).addTo(marks);
   }
   const lost = route.stops.filter(s => !s.point && !s.done).length;
   $("mapCount").textContent = (sorted ? "" : "המסלול עוד לא סודר, ולכן אין קווים.") +
     (lost === 1 ? " כתובת אחת לא אותרה ואינה על המפה." : lost ? ` ${lost} כתובות לא אותרו ואינן על המפה.` : "");
   const all = [...located.map(s => s.point), start, end].filter(Boolean);
-  if ((fit || !fitted) && all.length) { map.fitBounds(all, { padding: [30, 30], maxZoom: 17 }); fitted = true; }
+  $("wholeRoute").hidden = !next;
+  $("wholeRoute").textContent = whole ? "העצירה הבאה" : "כל המסלול";
+  if (!fit || !all.length) return;
+  if (next && !whole) map.setView(next.point, 16, { animate: false });
+  else map.fitBounds(all, { padding: [30, 30], maxZoom: 17 });
 }
 
 function showMap() {
   if (!mapOpen()) return;
   if (!map) makeMap();
   map.invalidateSize();
+  whole = false;
   drawMap(true);
 }
 
 $("showMap").onclick = () => { location.hash = "map"; };
+$("wholeRoute").onclick = () => { whole = !whole; drawMap(true); };
 $("closeMap").onclick = () => history.back();
 $("whereAmI").onclick = async () => {
   try {

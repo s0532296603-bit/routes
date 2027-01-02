@@ -21,11 +21,17 @@ jobs:
             || get https://download.openstreetmap.fr/extracts/asia/israel_and_palestine-latest.osm.pbf
       - run: |
           mkdir site
-          cp index.html app.js fixes.js files.js route.js sync.js opt.js deep.js map.js sw.js manifest.webmanifest icon.png site/
+          cp index.html app.js fixes.js files.js route.js sync.js opt.js deep.js map.js drive.js sw.js manifest.webmanifest icon.png site/
           npm pack --silent pdfjs-dist@5.4.530 && tar xzf pdfjs-dist-*.tgz   # PDF reading, served with the app for offline use
           cp package/legacy/build/pdf.min.mjs package/legacy/build/pdf.worker.min.mjs site/
           npm pack --silent leaflet@1.9.4 && mkdir leaflet && tar xzf leaflet-1.9.4.tgz -C leaflet   # the map library
           cp leaflet/package/dist/leaflet.js leaflet/package/dist/leaflet.css site/
+          # the map with Hebrew names: drawing library, its Leaflet bridge, and right-to-left text
+          mkdir gl gl-bridge gl-rtl
+          npm pack --silent maplibre-gl@5.24.2 && tar xzf maplibre-gl-5.24.2.tgz -C gl
+          npm pack --silent @maplibre/maplibre-gl-leaflet@0.1.4 && tar xzf maplibre-maplibre-gl-leaflet-0.1.4.tgz -C gl-bridge
+          npm pack --silent @mapbox/mapbox-gl-rtl-text@0.2.3 && tar xzf mapbox-mapbox-gl-rtl-text-0.2.3.tgz -C gl-rtl
+          cp gl/package/dist/maplibre-gl.js gl/package/dist/maplibre-gl.css gl-bridge/package/leaflet-maplibre-gl.js gl-rtl/package/mapbox-gl-rtl-text.min.js site/
           python build_db.py /tmp/israel.pbf site
       - name: Keep the old site if a weekly update lost data
         if: github.event_name == 'schedule'
